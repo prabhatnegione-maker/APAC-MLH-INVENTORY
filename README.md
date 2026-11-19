@@ -19,6 +19,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
 - **Scrap**: write off outdated / damaged material, tracked separately from shipments
 - **History**: every entry, who made it and when. **Only admins can reverse entries.**
+- **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate
 - **Import items**: set up day-0 stock from a spreadsheet
 - **Physical count**: open any item → "Correct stock after a physical count"
 
@@ -52,11 +53,34 @@ Rules that are always enforced, by the database itself, not just the screen:
 7. Two people can't take the last unit at the same time: the item is locked while an entry is saved.
 8. Imports are **all-or-nothing**, and item codes (SKU) are unique and permanent. Items are archived, never deleted.
 
-**Admins**: admins are listed in the `admins` table in Supabase. To add one, run this in Supabase → SQL Editor:
+**Users and permissions**: managed in the app on the **Team** page (admins only).
+
+| Permission | Admin | Manager | Staff | Viewer |
+|---|:-:|:-:|:-:|:-:|
+| View dashboard, inventory, history, export | ✓ | ✓ | ✓ | ✓ |
+| Packing & shipping | ✓ | ✓ | ✓ | – |
+| Inward | ✓ | ✓ | ✓ | – |
+| Add products to the list | ✓ | ✓ | ✓ | – |
+| Scrap | ✓ | ✓ | – | – |
+| Physical count adjustment | ✓ | ✓ | – | – |
+| Add / edit / archive items, import | ✓ | ✓ | – | – |
+| Remove products / upload product list | ✓ | – | – | – |
+| Reverse entries | ✓ | – | – | – |
+| Manage users and permissions | ✓ | – | – | – |
+
+- **Add a user:** Team → Add user → name, email, role (ticks can be adjusted per person) → Create user. Share the email and temporary password it shows; they can change it from **My account** (click your name at the bottom of the sidebar).
+- **Change someone's access:** Team → Edit. **Reset a password:** Team → Reset password.
+- **Deactivate** instead of deleting: they can't sign in, but their history stays. You can't deactivate yourself, and there must always be at least one active admin.
+- People with Inward (e.g. Staff) can set up a product from the product list while recording inward (no opening stock); adding brand-new items is for Managers and Admins.
+- Permissions are enforced by the database, not just hidden in the screens.
+- Logins are created by a small Supabase server function (`supabase/functions/admin-users`) so the secret service key never reaches the browser.
+
+**Fresh install only — first admin:** after creating your own login in Supabase → Authentication → Users, run in SQL Editor:
 ```sql
-insert into public.admins (user_id) select id from auth.users where email = 'name@example.com';
+insert into public.user_access (user_id, email, role, perms)
+select id, email, 'admin', public.role_perms('admin') from auth.users where email = 'you@example.com';
 ```
-To remove one: `delete from public.admins where user_id = (select id from auth.users where email = 'name@example.com');`
+and deploy the server function: `supabase functions deploy admin-users`.
 
 ---
 
@@ -78,7 +102,7 @@ You'll use **Supabase**, which is free. It stores the data and handles logins.
    Open `supabase/schema.sql` from this folder in Notepad or TextEdit, copy **everything**, paste it in, and click **Run**.
    You should see *"Success. No rows returned."* Only run this once.
 3. **Stop strangers from signing up:** go to **Authentication → Sign In / Providers** (may be under *Settings* in some versions) and turn **off** "Allow new users to sign up".
-4. **Create a login for each person:** **Authentication → Users → Add user → Create new user**. Enter their email and a password, and tick **Auto Confirm User**. Each person's name appears in History next to the entries they make.
+4. **Create your own login:** **Authentication → Users → Add user → Create new user**, tick **Auto Confirm User**, then make yourself admin (see *Users and permissions* above). Everyone else is added from the app's **Team** page.
 5. **Get your keys:** **Project Settings → API** (called *API Keys* in newer versions). Copy:
    - **Project URL** (looks like `https://abcdxyz.supabase.co`)
    - **anon public** key (or the **publishable** key in newer projects). This key is meant to be public, so it's safe in a website. **Never** use the `service_role` / secret key.

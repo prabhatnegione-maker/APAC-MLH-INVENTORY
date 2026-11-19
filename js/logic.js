@@ -51,6 +51,27 @@
   const SCRAP_REASONS = ['Outdated', 'Damaged', 'Expired', 'Lost', 'Other'];
   const UNITS = ['pcs', 'box', 'pack', 'roll', 'ream', 'set', 'kg', 'm'];
 
+  // ---------- users & permissions (mirrors public.role_perms in the database) ----------
+  const PERMISSIONS = [
+    ['ship', 'Packing & shipping'],
+    ['inward', 'Inward'],
+    ['add_products', 'Add products to the list'],
+    ['scrap', 'Scrap'],
+    ['adjust', 'Physical count adjustment'],
+    ['manage_items', 'Add / edit / archive items, import'],
+    ['manage_products', 'Remove products / upload product list'],
+    ['reverse', 'Reverse entries'],
+    ['manage_users', 'Manage users and permissions'],
+  ];
+  const ROLES = { admin: 'Admin', manager: 'Manager', staff: 'Staff', viewer: 'Viewer' };
+  const ROLE_PERMS = {
+    admin: PERMISSIONS.map((p) => p[0]),
+    manager: ['ship', 'inward', 'add_products', 'scrap', 'adjust', 'manage_items'],
+    staff: ['ship', 'inward', 'add_products'],
+    viewer: [],
+  };
+  const samePerms = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
   class InventoryError extends Error {
     constructor(message) { super(message); this.name = 'InventoryError'; }
   }
@@ -515,6 +536,7 @@
     emptyState, defaultCtx, balanceOf, statusFor, stockLevels,
     recordMovement, recordBatch, reverseMovement, createItem, updateItem, importItems,
     normalizeProduct, findProduct, addProduct, removeProduct, importProducts,
+    PERMISSIONS, ROLES, ROLE_PERMS, samePerms,
     parseCSV, rowsFromCSV, toCSV, CSV_TEMPLATE, sampleState,
   };
 });

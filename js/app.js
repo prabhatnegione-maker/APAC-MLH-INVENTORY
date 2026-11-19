@@ -50,6 +50,7 @@
     plus: P('<path d="M12 5v14M5 12h14"/>'),
     x: P('<path d="M6 6l12 12M18 6L6 18"/>'),
     logout: P('<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H3"/>'),
+    users: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.5a3.5 3.5 0 010 7M21.5 20a6.5 6.5 0 00-4-6"/>'),
     tag: P('<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
     ship: P('<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'),
     inward: P('<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M3 14v5a2 2 0 002 2h14a2 2 0 002-2v-5"/>'),
@@ -126,19 +127,22 @@
 
   // ------------------------------------------------------------ app state & routing
   let store, user, routeSeq = 0;
+  const can = (p) => !!(store && store.access && (store.access.perms || []).includes(p));
 
   const NAV = [
     { path: 'dashboard', label: 'Dashboard', icon: 'grid' },
     { path: 'inventory', label: 'Inventory', icon: 'box' },
     { path: 'products', label: 'Products', icon: 'tag' },
     'sep',
-    { path: 'ship', label: 'Packing & shipping', icon: 'ship' },
-    { path: 'inward', label: 'Inward', icon: 'inward' },
-    { path: 'scrap', label: 'Scrap', icon: 'scrap' },
+    { path: 'ship', label: 'Packing & shipping', icon: 'ship', perm: 'ship' },
+    { path: 'inward', label: 'Inward', icon: 'inward', perm: 'inward' },
+    { path: 'scrap', label: 'Scrap', icon: 'scrap', perm: 'scrap' },
     'sep',
     { path: 'history', label: 'History', icon: 'history' },
-    { path: 'import', label: 'Import items', icon: 'upload' },
+    { path: 'import', label: 'Import items', icon: 'upload', perm: 'manage_items' },
+    { path: 'team', label: 'Team', icon: 'users', perm: 'manage_users' },
   ];
+  const ROUTE_PERM = { ship: 'ship', inward: 'inward', scrap: 'scrap', import: 'manage_items', team: 'manage_users' };
   const ROUTES = {
     dashboard: viewDashboard,
     inventory: viewInventory,
@@ -148,6 +152,7 @@
     scrap: (v, p, s) => viewBatch(v, p, s, 'scrap'),
     history: viewHistory,
     import: viewImport,
+    team: viewTeam,
   };
 
   function parseHash() {
@@ -164,6 +169,10 @@
     $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.path === path));
     const view = $('#view');
     if (!view) return;
+    if (ROUTE_PERM[path] && !can(ROUTE_PERM[path])) {
+      view.innerHTML = `<div class="card empty" style="padding:56px 20px"><strong>You don't have access to this page</strong>Ask an admin if you need it.</div>`;
+      return;
+    }
     try { await ROUTES[path](view, params, isStale); }
     catch (e) { if (!isStale()) view.innerHTML = `<div class="card empty"><strong>Something went wrong</strong>${esc(e.message)}</div>`; }
   }
@@ -178,7 +187,8 @@
             ? `<div class="brand brand-img"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)}"><small>Inventory</small></div>`
             : `<div class="brand"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></div>`}
           <nav class="nav">
-            ${NAV.map((n) => n === 'sep' ? '<div class="nav-sep"></div>'
+            ${NAV.filter((n) => n === 'sep' || !n.perm || can(n.perm)).filter((n, i, arr) => n !== 'sep' || (arr[i - 1] && arr[i - 1] !== 'sep' && arr[i + 1]))
+              .map((n) => n === 'sep' ? '<div class="nav-sep"></div>'
               : `<a href="#/${n.path}" data-path="${n.path}" title="${n.label}">${ICON[n.icon]}<span class="lbl">${n.label}</span></a>`).join('')}
           </nav>
           <div class="sidebar-foot">
@@ -186,18 +196,27 @@
               <div class="mode-card"><strong>Demo mode</strong>Data is saved in this browser only. Connect Supabase to share it with your team.
                 <div class="row-actions"><button class="btn sm" id="demo-sample">Reset sample</button><button class="btn sm" id="demo-empty">Start empty</button></div>
               </div>` : ''}
-            <div class="user-row"><span title="${esc(user.email)}">${esc(user.email)}${store.isAdmin ? ' <span class="badge plain role" style="margin-left:4px">Admin</span>' : ''}</span>
+            <div class="user-row"><button class="me-btn" id="me" title="My account"><span class="me-name">${esc((store.access && store.access.full_name) || user.email)}</span>
+                <span class="badge plain role">${esc((store.access && L.ROLES[store.access.role]) || 'No access')}</span></button>
               ${store.mode === 'live' ? `<button class="icon-btn" id="signout" title="Sign out">${ICON.logout}</button>` : ''}</div>
           </div>
         </aside>
         <main class="main" id="view"></main>
       </div>`;
+    $('#me').onclick = openMyAccount;
     const so = $('#signout');
     if (so) so.onclick = async () => { await store.signOut(); location.hash = ''; renderLogin(); };
     const ds = $('#demo-sample');
     if (ds) ds.onclick = () => confirmModal('Reset to sample data?', 'This replaces everything in demo mode with the sample items.', 'Reset', 'primary', async () => { store.resetSample(); refresh(); toast('Sample data loaded'); });
     const de = $('#demo-empty');
     if (de) de.onclick = () => confirmModal('Start with an empty inventory?', 'This clears all demo items and history in this browser.', 'Clear everything', 'out-btn', async () => { store.resetEmpty(); refresh(); toast('Inventory cleared'); });
+  }
+
+  function renderNoAccess() {
+    root.innerHTML = `<div class="login"><div class="card"><h1>No access yet</h1>
+      <p>You're signed in as <b>${esc(user.email)}</b>, but your account isn't active in this app. Ask an admin to add or reactivate you.</p>
+      <button class="btn primary block" id="out">Sign out</button></div></div>`;
+    $('#out').onclick = async () => { await store.signOut(); renderLogin(); };
   }
 
   function renderLogin(message) {
@@ -218,6 +237,7 @@
       const btn = $('button', f); btn.disabled = true;
       try {
         user = await store.signIn(f.email.value.trim(), f.password.value);
+        if (!(store.access && store.access.is_active)) return renderNoAccess();
         renderShell(); route();
       } catch (ex) { $('.form-error', f).textContent = ex.message; btn.disabled = false; }
     };
@@ -239,16 +259,16 @@
       .sort((a, b) => (a.status === b.status ? a.on_hand - b.on_hand : a.status === 'out' ? -1 : 1));
     const atEvents = active.filter((i) => i.out_at_events > 0);
 
-    const actions = `<a class="btn" href="#/inward">${ICON.inward}Inward</a><a class="btn primary" href="#/ship">${ICON.ship}Pack & ship</a>`;
+    const actions = (can('inward') ? `<a class="btn" href="#/inward">${ICON.inward}Inward</a>` : '') + (can('ship') ? `<a class="btn primary" href="#/ship">${ICON.ship}Pack & ship</a>` : '');
 
     if (!active.length) {
       view.innerHTML = pageHead('Dashboard', 'Overview of stock across the warehouse', actions) + `
         <div class="card empty" style="padding:56px 20px">
           <strong>No items yet</strong>Add your items with their day-0 stock to get started.
-          <div class="row-actions" style="justify-content:center;margin-top:16px">
+          ${can('manage_items') ? `<div class="row-actions" style="justify-content:center;margin-top:16px">
             <a class="btn" href="#/import">${ICON.upload}Import from spreadsheet</a>
             <a class="btn primary" href="#/inventory?add=1">${ICON.plus}Add an item</a>
-          </div>
+          </div>` : ''}
         </div>`;
       return;
     }
@@ -320,7 +340,7 @@
     const f = { q: '', cat: params.get('cat') || '', kind: '', status: params.get('status') || '', archived: false };
 
     view.innerHTML = pageHead('Inventory', 'Every item and how many are on hand right now',
-      `<a class="btn" href="#/import">${ICON.upload}Import</a><button class="btn primary" id="add-item">${ICON.plus}Add item</button>`) + `
+      can('manage_items') ? `<a class="btn" href="#/import">${ICON.upload}Import</a><button class="btn primary" id="add-item">${ICON.plus}Add item</button>` : '') + `
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search name, code, kind or model…"></div>
@@ -384,7 +404,7 @@
     $('#kind').onchange = (e) => { f.kind = e.target.value; draw(); };
     $('#status').onchange = (e) => { f.status = e.target.value; draw(); };
     $('#arch').onchange = (e) => { f.archived = e.target.checked; draw(); };
-    $('#add-item').onclick = () => openItemForm(f.cat);
+    if ($('#add-item')) $('#add-item').onclick = () => openItemForm(f.cat);
     $('#export').onclick = () => download(`inventory-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
       { label: 'Item code', value: 'sku' }, { label: 'Name', value: 'name' },
       { label: 'Category', value: (i) => catLabel(i.category) }, { label: 'Kind', value: 'kind' }, { label: 'Model number', value: 'model_number' },
@@ -395,7 +415,7 @@
     ]));
     kindOptions();
     draw();
-    if (params.get('add')) { history.replaceState(null, '', '#/inventory'); openItemForm(); }
+    if (params.get('add') && can('manage_items')) { history.replaceState(null, '', '#/inventory'); openItemForm(); }
   }
 
   function kindField(category, value) {
@@ -497,7 +517,7 @@
           const item = await store.createItem(Object.fromEntries(fd));
           toast(product && opts.noOpening ? `${item.name} is set up` : `Added ${item.name}`);
           finish(item);
-          if (!opts.noOpening) refresh();
+          if (!opts.noOpening) refresh(); else if (location.hash.startsWith('#/products')) refresh();
         },
       });
     });
@@ -507,11 +527,12 @@
   async function viewProducts(view, params, isStale) {
     const [products, stock] = await Promise.all([store.listProducts(), store.listStock()]);
     if (isStale()) return;
-    const admin = !!store.isAdmin;
+    const admin = can('manage_products');
+    const canSetUp = can('manage_items') || can('inward');
     const bySku = new Map(stock.map((i) => [i.sku.toLowerCase(), i]));
     const f = { q: '', show: params.get('show') || '' };
     view.innerHTML = pageHead('Products', 'The master list of products. Set one up (choose its category) the first time you add stock for it.',
-      `${admin ? `<button class="btn" id="upload">${ICON.upload}Upload list</button>` : ''}<button class="btn primary" id="add-prod">${ICON.plus}Add product</button>`) + `
+      `${admin ? `<button class="btn" id="upload">${ICON.upload}Upload list</button>` : ''}${can('add_products') ? `<button class="btn primary" id="add-prod">${ICON.plus}Add product</button>` : ''}`) + `
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search product name or SKU…"></div>
@@ -541,7 +562,7 @@
           <td>${inv ? `<a href="#" data-open="${esc(inv.id)}"><span class="badge ok">In inventory</span></a> <span class="sub-line">${esc(catLabel(inv.category))} · ${fmtN(inv.on_hand)} ${esc(inv.unit)}</span>` : '<span class="badge plain">Not set up</span>'}</td>
           <td style="color:var(--text-3)">${p.source === 'csv' ? 'Product list' : esc(who(p.created_by_email) || 'Added by hand')}</td>
           <td style="text-align:right"><div class="row-actions" style="justify-content:flex-end">
-            ${inv ? '' : `<button class="btn sm" data-setup="${esc(p.id)}">Set up</button>`}
+            ${inv || !canSetUp ? '' : `<button class="btn sm" data-setup="${esc(p.id)}">Set up</button>`}
             ${admin ? `<button class="btn sm danger" data-del="${esc(p.id)}">Remove</button>` : ''}
           </div></td></tr>`;
       }).join('') + (rows.length > 500 ? `<tr><td colspan="4"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>` : '')
@@ -549,7 +570,7 @@
       $$('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openItem(a.dataset.open); }));
       $$('[data-setup]').forEach((b) => (b.onclick = async () => {
         const p = products.find((x) => x.id === b.dataset.setup);
-        const item = await openItemForm('', p);
+        const item = await openItemForm('', p, { noOpening: !can('manage_items') });
         if (item) openItem(item.id);
       }));
       $$('[data-del]').forEach((b) => (b.onclick = () => {
@@ -563,7 +584,7 @@
     };
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
     $$('#show button').forEach((b) => (b.onclick = () => { f.show = b.dataset.v; draw(); }));
-    $('#add-prod').onclick = () => openModal({
+    if ($('#add-prod')) $('#add-prod').onclick = () => openModal({
       title: 'Add product', submitLabel: 'Add product',
       body: `<div class="field"><label>Product SKU <span class="req">*</span></label><input class="input mono" name="sku" placeholder="Use the same SKU as the global product list"></div>
         <div class="field" style="margin-bottom:0"><label>Product name</label><input class="input" name="name" placeholder="Defaults to the SKU"></div>`,
@@ -605,11 +626,13 @@
       <div class="drawer-body">
         <div class="big-stock"><span class="n">${fmtN(i.on_hand)}</span><span style="color:var(--text-3)">${esc(i.unit)} in the warehouse</span><span style="margin-left:auto">${statusBadge(i)}</span></div>
         ${i.out_at_events ? `<div class="avail" style="margin:-6px 0 16px"><div><div class="label">Out at events</div><div class="val">${fmtN(i.out_at_events)} ${esc(i.unit)}</div></div>
-          <a class="btn sm" href="#/inward?item=${q}&source=${encodeURIComponent(L.EVENT_RETURN)}">Record return</a></div>` : ''}
+          ${can('inward') ? `<a class="btn sm" href="#/inward?item=${q}&source=${encodeURIComponent(L.EVENT_RETURN)}">Record return</a>` : ''}</div>` : ''}
         <div class="row-actions">
-          ${i.is_active ? `<a class="btn primary" href="#/ship?item=${q}">${ICON.ship}Pack & ship</a><a class="btn" href="#/inward?item=${q}">${ICON.inward}Inward</a><a class="btn" href="#/scrap?item=${q}">${ICON.scrap}Scrap</a>` : ''}
-          <button class="btn" id="edit">Edit</button>
-          <button class="btn ${i.is_active ? 'danger' : ''}" id="arch">${i.is_active ? 'Archive' : 'Restore'}</button>
+          ${i.is_active && can('ship') ? `<a class="btn primary" href="#/ship?item=${q}">${ICON.ship}Pack & ship</a>` : ''}
+          ${i.is_active && can('inward') ? `<a class="btn" href="#/inward?item=${q}">${ICON.inward}Inward</a>` : ''}
+          ${i.is_active && can('scrap') ? `<a class="btn" href="#/scrap?item=${q}">${ICON.scrap}Scrap</a>` : ''}
+          ${can('manage_items') ? `<button class="btn" id="edit">Edit</button>
+          <button class="btn ${i.is_active ? 'danger' : ''}" id="arch">${i.is_active ? 'Archive' : 'Restore'}</button>` : ''}
         </div>
         <div class="meta-grid">
           <div><div class="k">Reorder level</div><div class="v">${fmtN(i.reorder_level)} ${esc(i.unit)}</div></div>
@@ -617,7 +640,7 @@
           <div><div class="k">Added</div><div class="v">${fmtDay(i.created_at)}</div></div>
           <div><div class="k">Notes</div><div class="v">${esc(i.notes || '—')}</div></div>
         </div>
-        ${i.is_active ? `
+        ${i.is_active && can('adjust') ? `
         <div class="section-title">Correct stock after a physical count</div>
         <form class="inline-form" id="adjust" novalidate>
           <input class="input" name="quantity" type="number" min="0" step="1" inputmode="numeric" placeholder="Counted qty" style="width:130px">
@@ -640,14 +663,14 @@
     $('[data-close]', d).onclick = close;
     $$('a.btn', d).forEach((a) => a.addEventListener('click', close));
 
-    $('#edit', d).onclick = () => openModal({
+    if ($('#edit', d)) $('#edit', d).onclick = () => openModal({
       title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes', onMount: wireKind,
       onSubmit: async (fd) => {
         await store.updateItem(i.id, { ...Object.fromEntries(fd), is_active: i.is_active });
         toast('Item updated'); refresh(); openItem(i.id);
       },
     });
-    $('#arch', d).onclick = () => i.is_active
+    if ($('#arch', d)) $('#arch', d).onclick = () => i.is_active
       ? confirmModal(`Archive ${i.name}?`, 'Archived items are hidden from lists and cannot be moved. History is kept and you can restore it any time.', 'Archive', 'out-btn',
         async () => { await store.updateItem(i.id, { ...i, is_active: false }); toast('Item archived'); refresh(); openItem(i.id); })
       : store.updateItem(i.id, { ...i, is_active: true }).then(() => { toast('Item restored'); refresh(); openItem(i.id); }, (e) => toast(e.message, 'error'));
@@ -889,7 +912,7 @@
   // ------------------------------------------------------------ History
   async function viewHistory(view, params, isStale) {
     const f = { q: '', type: params.get('type') || '', from: '', to: '' };
-    const admin = !!store.isAdmin;
+    const admin = can('reverse');
     view.innerHTML = pageHead('History', admin
       ? 'Every stock entry ever made. Entries cannot be edited. As an admin you can reverse a wrong entry.'
       : 'Every stock entry ever made. Entries cannot be edited. Ask an admin to reverse a wrong entry.') + `
@@ -966,6 +989,158 @@
       { label: 'By', value: 'created_by_email' }, { label: 'Reverses entry #', value: 'reverses_id' },
     ]));
     await load();
+  }
+
+  // ------------------------------------------------------------ Team (users & permissions)
+  const roleLabel = (u) => {
+    const base = L.ROLES[u.role] || '—';
+    return L.ROLE_PERMS[u.role] && !L.samePerms(u.perms || [], L.ROLE_PERMS[u.role]) ? `${base} (custom)` : base;
+  };
+
+  function permMatrix(selected) {
+    return `<div class="perm-grid">
+      <div class="perm-row perm-view"><span>View dashboard, inventory, history, export</span><span class="badge plain">Everyone</span></div>
+      ${L.PERMISSIONS.map(([k, label]) => `
+        <label class="perm-row"><span>${esc(label)}</span><input type="checkbox" name="perm" value="${k}" ${selected.includes(k) ? 'checked' : ''}></label>`).join('')}
+    </div>`;
+  }
+
+  function userFields(u, isNew) {
+    u = u || { role: 'staff', perms: L.ROLE_PERMS.staff };
+    return `
+      <div class="field-row">
+        <div class="field"><label>Full name</label><input class="input" name="full_name" value="${esc(u.full_name || '')}" placeholder="e.g. Asha Rao"></div>
+        <div class="field"><label>Email ${isNew ? '<span class="req">*</span>' : ''}</label><input class="input" name="email" type="email" value="${esc(u.email || '')}" ${isNew ? '' : 'disabled'} placeholder="name@mlh.io"></div>
+      </div>
+      ${isNew ? `<div class="field"><label>Temporary password <span class="req">*</span></label>
+        <div style="display:flex;gap:8px"><input class="input mono" name="password" style="flex:1" value="${esc(tempPassword())}"><button type="button" class="btn" id="gen-pw">New</button></div>
+        <span class="hint">Share this with them. They can change it from My account after signing in.</span></div>` : ''}
+      <div class="field"><label>Role <span class="req">*</span></label>
+        <div class="seg role-seg">${Object.entries(L.ROLES).map(([k, v]) => `<button type="button" data-role="${k}" class="${u.role === k ? 'on' : ''}">${esc(v)}</button>`).join('')}</div>
+        <input type="hidden" name="role" value="${esc(u.role)}"></div>
+      <div class="field" style="margin-bottom:0"><label>Permissions</label>${permMatrix(u.perms || [])}
+        <span class="hint">Choosing a role fills these in. Tick or untick to customise for this person.</span></div>`;
+  }
+
+  function tempPassword() {
+    const words = ['parcel', 'sticker', 'banner', 'postcard', 'standee', 'tape', 'flyer', 'crate'];
+    const a = new Uint32Array(3); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => (a[i] = Math.random() * 1e9));
+    return `${words[a[0] % words.length]}-${words[a[1] % words.length]}-${1000 + (a[2] % 9000)}`;
+  }
+
+  function wireUserForm(form) {
+    $$('.role-seg button', form).forEach((b) => (b.onclick = () => {
+      $$('.role-seg button', form).forEach((x) => x.classList.toggle('on', x === b));
+      $('input[name=role]', form).value = b.dataset.role;
+      $$('input[name=perm]', form).forEach((c) => (c.checked = L.ROLE_PERMS[b.dataset.role].includes(c.value)));
+    }));
+    const gen = $('#gen-pw', form);
+    if (gen) gen.onclick = () => { $('input[name=password]', form).value = tempPassword(); };
+  }
+  const formPerms = (form) => $$('input[name=perm]:checked', form).map((c) => c.value);
+
+  async function viewTeam(view, params, isStale) {
+    const team = await store.listTeam();
+    if (isStale()) return;
+    const me = (user && user.email || '').toLowerCase();
+    view.innerHTML = pageHead('Team', 'Who can sign in and what they can do. Deactivated people can\'t sign in, but their history is kept.',
+      `<button class="btn primary" id="add-user">${ICON.plus}Add user</button>`) + `
+      <div class="card"><div class="table-wrap"><table>
+        <thead><tr><th>Person</th><th>Role</th><th>Can do</th><th>Status</th><th></th></tr></thead>
+        <tbody>${team.map((u) => {
+          const perms = u.perms || [];
+          const isMe = (u.email || '').toLowerCase() === me;
+          return `<tr class="${u.is_active ? '' : 'muted'}">
+            <td><div class="main-line">${esc(u.full_name || who(u.email))}${isMe ? ' <span class="badge plain role">You</span>' : ''}</div><div class="sub-line">${esc(u.email)}</div></td>
+            <td>${esc(roleLabel(u))}</td>
+            <td class="wrap" style="max-width:340px"><div class="sub-line" style="font-size:12.5px">${perms.length ? perms.map((p) => esc((L.PERMISSIONS.find((x) => x[0] === p) || [p, p])[1])).join(' · ') : 'View only'}</div></td>
+            <td>${u.is_active ? '<span class="badge ok">Active</span>' : '<span class="badge plain">Deactivated</span>'}</td>
+            <td style="text-align:right"><div class="row-actions" style="justify-content:flex-end">
+              <button class="btn sm" data-edit="${esc(u.user_id)}">Edit</button>
+              ${store.mode === 'live' ? `<button class="btn sm" data-pw="${esc(u.user_id)}">Reset password</button>` : ''}
+              ${isMe ? '' : `<button class="btn sm ${u.is_active ? 'danger' : ''}" data-active="${esc(u.user_id)}">${u.is_active ? 'Deactivate' : 'Reactivate'}</button>`}
+            </div></td></tr>`;
+        }).join('')}</tbody>
+      </table></div></div>
+      <div class="card card-pad" style="margin-top:16px">
+        <div class="section-title" style="margin-top:0">What each role can do</div>
+        <div class="table-wrap"><table class="matrix">
+          <thead><tr><th>Permission</th>${Object.values(L.ROLES).map((r) => `<th style="text-align:center">${esc(r)}</th>`).join('')}</tr></thead>
+          <tbody><tr><td>View dashboard, inventory, history, export</td>${Object.keys(L.ROLES).map(() => '<td class="tick">✓</td>').join('')}</tr>
+          ${L.PERMISSIONS.map(([k, label]) => `<tr><td>${esc(label)}</td>${Object.keys(L.ROLES).map((r) => `<td class="tick">${L.ROLE_PERMS[r].includes(k) ? '✓' : '<span class="no">–</span>'}</td>`).join('')}</tr>`).join('')}
+          </tbody></table></div>
+      </div>`;
+
+    const byId = new Map(team.map((u) => [u.user_id, u]));
+    $('#add-user').onclick = () => openModal({
+      title: 'Add user', submitLabel: 'Create user', body: userFields(null, true), onMount: wireUserForm,
+      onSubmit: async (fd, form) => {
+        const pw = fd.get('password');
+        await store.createUser({ email: fd.get('email'), full_name: fd.get('full_name'), password: pw, role: fd.get('role'), perms: formPerms(form) });
+        refresh();
+        openModal({
+          title: 'User created', submitLabel: 'Done', onSubmit: async () => {},
+          body: `<p class="setup-note">Send these to <b>${esc(fd.get('full_name') || fd.get('email'))}</b>. They can change the password from <b>My account</b> after signing in.</p>
+            <div class="avail" style="margin:0"><div><div class="label">Sign in at</div><div class="val" style="font-size:14px">${esc(location.origin + location.pathname)}</div>
+            <div class="label" style="margin-top:8px">Email</div><div class="val mono" style="font-size:14px">${esc(String(fd.get('email')).trim().toLowerCase())}</div>
+            <div class="label" style="margin-top:8px">Temporary password</div><div class="val mono" style="font-size:14px">${esc(pw)}</div></div></div>`,
+        });
+      },
+    });
+    $$('[data-edit]').forEach((b) => (b.onclick = () => {
+      const u = byId.get(b.dataset.edit);
+      openModal({
+        title: `Edit ${u.full_name || u.email}`, submitLabel: 'Save changes', body: userFields(u, false), onMount: wireUserForm,
+        onSubmit: async (fd, form) => {
+          await store.setUserAccess(u.user_id, { full_name: fd.get('full_name'), role: fd.get('role'), perms: formPerms(form) });
+          toast('Permissions saved');
+          if ((u.email || '').toLowerCase() === me) { await store.init(); renderShell(); }
+          refresh();
+        },
+      });
+    }));
+    $$('[data-pw]').forEach((b) => (b.onclick = () => {
+      const u = byId.get(b.dataset.pw);
+      const pw = tempPassword();
+      openModal({
+        title: `Reset password for ${u.full_name || u.email}`, submitLabel: 'Set password',
+        body: `<div class="field" style="margin:0"><label>New temporary password</label><input class="input mono" name="password" value="${esc(pw)}"><span class="hint">Share it with them; they can change it from My account.</span></div>`,
+        onSubmit: async (fd) => { await store.resetPassword(u.user_id, fd.get('password')); toast(`Password reset for ${u.email}`); },
+      });
+    }));
+    $$('[data-active]').forEach((b) => (b.onclick = () => {
+      const u = byId.get(b.dataset.active);
+      if (u.is_active) {
+        confirmModal(`Deactivate ${u.full_name || u.email}?`, 'They will be signed out and can no longer sign in. Their entries stay in history. You can reactivate them any time.', 'Deactivate', 'out-btn',
+          async () => { await store.setUserActive(u.user_id, false); toast('User deactivated'); refresh(); });
+      } else {
+        store.setUserActive(u.user_id, true).then(() => { toast('User reactivated'); refresh(); }, (e) => toast(e.message, 'error'));
+      }
+    }));
+  }
+
+  function openMyAccount() {
+    const a = store.access || {};
+    const perms = a.perms || [];
+    openModal({
+      title: 'My account', submitLabel: store.mode === 'live' ? 'Change password' : 'Close',
+      body: `<div class="meta-grid" style="margin-top:0">
+          <div><div class="k">Name</div><div class="v">${esc(a.full_name || '—')}</div></div>
+          <div><div class="k">Email</div><div class="v">${esc(user.email)}</div></div>
+          <div><div class="k">Role</div><div class="v">${esc(roleLabel({ role: a.role, perms }))}</div></div>
+        </div>
+        <div class="section-title" style="margin-top:0">You can</div>
+        <ul class="perm-list"><li>View dashboard, inventory, history and export</li>${perms.map((p) => `<li>${esc((L.PERMISSIONS.find((x) => x[0] === p) || [p, p])[1])}</li>`).join('')}</ul>
+        ${store.mode === 'live' ? `<div class="section-title">Change password</div>
+          <div class="field-row"><div class="field" style="margin:0"><input class="input" type="password" name="pw1" placeholder="New password (8+ characters)" autocomplete="new-password"></div>
+          <div class="field" style="margin:0"><input class="input" type="password" name="pw2" placeholder="Repeat new password" autocomplete="new-password"></div></div>` : ''}`,
+      onSubmit: async (fd) => {
+        if (store.mode !== 'live') return;
+        if (fd.get('pw1') !== fd.get('pw2')) throw new Error('The two passwords don\'t match.');
+        await store.changeMyPassword(fd.get('pw1'));
+        toast('Password changed');
+      },
+    });
   }
 
   // ------------------------------------------------------------ Import
@@ -1060,6 +1235,7 @@
     }
     window.addEventListener('hashchange', route);
     if (!user) return renderLogin();
+    if (store.mode === 'live' && !(store.access && store.access.is_active)) return renderNoAccess();
     renderShell();
     route();
   }

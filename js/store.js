@@ -24,6 +24,7 @@
       this.mode = 'demo';
       this.user = { email: 'Demo user' };
       this.isAdmin = true; // in demo mode you are the admin
+      this.access = { role: 'admin', perms: L.ROLE_PERMS.admin.slice(), full_name: 'Demo user', is_active: true };
       this.ctx = L.defaultCtx('Demo user', true);
       try {
         const raw = localStorage.getItem(DEMO_KEY);
@@ -59,6 +60,41 @@
     async addProduct(input) { const r = L.addProduct(this.state, input, this.ctx); this._save(); return r; }
     async removeProduct(id) { L.removeProduct(this.state, id, this.ctx); this._save(); }
     async importProducts(rows) { const n = L.importProducts(this.state, rows, this.ctx); this._save(); return n; }
+    // Team (demo only keeps it in this browser; the live version creates real logins)
+    _team() {
+      if (!this.state.team) this.state.team = [{ user_id: 'demo', email: 'Demo user', full_name: 'Demo user', role: 'admin', perms: L.ROLE_PERMS.admin.slice(), is_active: true, created_at: new Date().toISOString() }];
+      return this.state.team;
+    }
+    _guardAdmin(team) {
+      if (!team.some((u) => u.is_active && u.perms.includes('manage_users'))) throw new Error('There must always be at least one active admin who can manage users.');
+    }
+    async listTeam() { return this._team().slice(); }
+    async createUser(u) {
+      const email = String(u.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
+      if (String(u.password || '').length < 8) throw new Error('The temporary password must be at least 8 characters.');
+      if (!L.ROLES[u.role]) throw new Error('Please choose a role.');
+      if (this._team().some((x) => x.email === email)) throw new Error('A user with this email already exists.');
+      this._team().push({ user_id: L.defaultCtx().newId(), email, full_name: u.full_name || null, role: u.role, perms: (u.perms || L.ROLE_PERMS[u.role]).slice(), is_active: true, created_at: new Date().toISOString() });
+      this._save();
+    }
+    async setUserAccess(userId, a) {
+      if (!L.ROLES[a.role]) throw new Error('Please choose a role.');
+      const team = JSON.parse(JSON.stringify(this._team()));
+      const u = team.find((x) => x.user_id === userId); if (!u) throw new Error('User not found.');
+      Object.assign(u, { full_name: a.full_name || null, role: a.role, perms: [...new Set(a.perms || L.ROLE_PERMS[a.role])] });
+      this._guardAdmin(team); this.state.team = team; this._save();
+    }
+    async setUserActive(userId, active) {
+      if (userId === 'demo' && !active) throw new Error("You can't deactivate your own account.");
+      const team = JSON.parse(JSON.stringify(this._team()));
+      const u = team.find((x) => x.user_id === userId); if (!u) throw new Error('User not found.');
+      u.is_active = !!active; this._guardAdmin(team); this.state.team = team; this._save();
+    }
+    async resetPassword(userId, password) {
+      if (String(password || '').length < 8) throw new Error('The temporary password must be at least 8 characters.');
+    }
+    async changeMyPassword() { throw new Error('Passwords only exist in the live version.'); }
     resetEmpty() { this.state = L.emptyState(); this._save(); }
     resetSample() { this.state = L.sampleState('Demo user'); this._save(); }
   }
@@ -95,8 +131,33 @@
       return this.user;
     }
     async _loadRole() {
-      const { data, error } = await this.sb.rpc('is_admin');
-      this.isAdmin = !error && data === true;
+      const { data, error } = await this.sb.rpc('my_access');
+      const row = !error && Array.isArray(data) ? data[0] : null;
+      this.access = row ? { ...row, perms: row.perms || [] } : { role: null, perms: [], is_active: false };
+      if (!this.access.is_active) this.access.perms = [];
+      this.isAdmin = this.access.perms.includes('manage_users');
+    }
+    async _admin(body) {
+      const { data, error } = await this.sb.functions.invoke('admin-users', { body });
+      if (error) {
+        let msg = error.message;
+        try { const b = await error.context.json(); if (b && b.error) msg = b.error; } catch (e) { /* keep generic message */ }
+        throw new Error(msg);
+      }
+      if (data && data.error) throw new Error(data.error);
+      return data;
+    }
+    async listTeam() { return check(await this.sb.from('user_access').select('*').order('created_at')); }
+    async createUser(u) { return this._admin({ action: 'create', ...u }); }
+    async setUserAccess(userId, a) {
+      return check(await this.sb.rpc('set_user_access', { p_user_id: userId, p_full_name: a.full_name || null, p_role: a.role, p_perms: a.perms, p_active: true }));
+    }
+    async setUserActive(userId, active) { return this._admin({ action: 'set_active', user_id: userId, active }); }
+    async resetPassword(userId, password) { return this._admin({ action: 'reset_password', user_id: userId, password }); }
+    async changeMyPassword(password) {
+      if (String(password || '').length < 8) throw new Error('Use at least 8 characters.');
+      const { error } = await this.sb.auth.updateUser({ password });
+      if (error) throw new Error(error.message);
     }
     async signIn(email, password) {
       const { data, error } = await this.sb.auth.signInWithPassword({ email, password });
@@ -105,7 +166,7 @@
       await this._loadRole();
       return this.user;
     }
-    async signOut() { await this.sb.auth.signOut(); this.user = null; this.isAdmin = false; }
+    async signOut() { await this.sb.auth.signOut(); this.user = null; this.isAdmin = false; this.access = null; }
     async listStock() {
       return check(await this.sb.from('stock_levels').select('*').order('name'));
     }

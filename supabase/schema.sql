@@ -8,8 +8,9 @@
 --  Design:
 --   * items      = what you stock (code, name, category, kind, reorder level)
 --   * movements  = the ledger. Every stock change is one row. Rows can never
---                  be edited or deleted; mistakes are fixed with a reversal,
---                  and only admins can reverse.
+--                  be edited or deleted; mistakes are fixed with a reversal.
+--   * user_access = who can sign in and what they may do (role + permissions).
+--                  Every function below checks the caller's permissions.
 --   * stock_levels (view) = stock on hand = sum of all ledger rows per item,
 --                  plus how many event supplies are currently out at events.
 --   * All stock changes go through the functions below, which lock the item,
@@ -65,16 +66,30 @@ create index movements_batch_idx   on public.movements (batch_id) where batch_id
 create unique index movements_one_opening  on public.movements (item_id) where type = 'opening';
 create unique index movements_one_reversal on public.movements (reverses_id) where reverses_id is not null;
 
--- People allowed to reverse entries. Add someone with:
---   insert into public.admins (user_id) select id from auth.users where email = 'name@example.com';
-create table public.admins (
-  user_id  uuid primary key references auth.users(id) on delete cascade,
-  added_at timestamptz not null default now()
+-- Who may use the app and what they may do. Roles are presets; perms can be
+-- tweaked per person. Deactivated users can't see or change anything.
+-- Permissions: ship, inward, add_products, scrap, adjust, manage_items,
+--              manage_products, reverse, manage_users
+-- First admin on a fresh install (SQL Editor, after creating the user in Authentication):
+--   insert into public.user_access (user_id, email, role, perms)
+--   select id, email, 'admin', public.role_perms('admin') from auth.users where email = 'you@example.com';
+create table public.user_access (
+  user_id          uuid primary key references auth.users(id) on delete cascade,
+  email            text,
+  full_name        text,
+  role             text not null check (role in ('admin', 'manager', 'staff', 'viewer')),
+  perms            text[] not null default '{}',
+  is_active        boolean not null default true,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  updated_by_email text,
+  constraint user_access_perms_check check (perms <@ array['ship', 'inward', 'add_products', 'scrap', 'adjust',
+    'manage_items', 'manage_products', 'reverse', 'manage_users']::text[])
 );
 
 -- Product list (catalogue): the master list of SKUs people pick from when adding
 -- an item. A product only appears in inventory once someone sets it up with a
--- category and kind. Anyone signed in can add products; only admins can remove them.
+-- category and kind. People with "add products" can add; only admins can remove them.
 create table public.products (
   id               uuid primary key default gen_random_uuid(),
   sku              text not null check (btrim(sku) <> ''),
@@ -135,6 +150,9 @@ begin
   if auth.uid() is null then
     raise exception 'You must be signed in.';
   end if;
+  if not public.has_access() then
+    raise exception 'Your account is not active. Ask an admin.';
+  end if;
 end $$;
 
 create function public._balance(p_item_id uuid) returns integer
@@ -142,10 +160,113 @@ language sql stable set search_path = public as $$
   select coalesce(sum(qty_change), 0)::int from public.movements where item_id = p_item_id;
 $$;
 
+-- Default permissions for each role.
+create function public.role_perms(p_role text) returns text[]
+language sql immutable set search_path = public as $$
+  select case p_role
+    when 'admin'   then array['ship', 'inward', 'add_products', 'scrap', 'adjust', 'manage_items',
+                              'manage_products', 'reverse', 'manage_users']
+    when 'manager' then array['ship', 'inward', 'add_products', 'scrap', 'adjust', 'manage_items']
+    when 'staff'   then array['ship', 'inward', 'add_products']
+    when 'viewer'  then array[]::text[]
+  end;
+$$;
+
+-- Is the signed-in user an active user of the app?
+create function public.has_access() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.user_access where user_id = auth.uid() and is_active);
+$$;
+
+-- Does the signed-in user have this permission?
+create function public.has_perm(p text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.user_access where user_id = auth.uid() and is_active and p = any (perms));
+$$;
+
+-- Kept for the app: "admin" = can manage users.
 create function public.is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.admins where user_id = auth.uid());
+  select public.has_perm('manage_users');
 $$;
+
+create function public._require_perm(p text, p_message text) returns void
+language plpgsql stable set search_path = public as $$
+begin
+  perform public._require_user();
+  if not public.has_perm(p) then
+    raise exception '%', p_message;
+  end if;
+end $$;
+
+-- The signed-in user's own role and permissions.
+create function public.my_access()
+returns table (role text, perms text[], full_name text, email text, is_active boolean)
+language sql stable security definer set search_path = public as $$
+  select role, perms, full_name, email, is_active from public.user_access where user_id = auth.uid();
+$$;
+
+-- Ensure at least one active admin remains (call after any change to access).
+create function public._guard_last_admin() returns void
+language plpgsql stable set search_path = public as $$
+begin
+  if not exists (select 1 from public.user_access where is_active and 'manage_users' = any (perms)) then
+    raise exception 'There must always be at least one active admin who can manage users.';
+  end if;
+end $$;
+
+-- Create or update a user's role and permissions. p_perms null = the role's defaults.
+create function public.set_user_access(
+  p_user_id   uuid,
+  p_full_name text,
+  p_role      text,
+  p_perms     text[] default null,
+  p_active    boolean default true
+) returns public.user_access
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text;
+  v_perms text[];
+  v_row   public.user_access;
+begin
+  perform public._require_perm('manage_users', 'Only an admin can manage users.');
+  select email into v_email from auth.users where id = p_user_id;
+  if not found then raise exception 'User not found.'; end if;
+  if p_role is null or p_role not in ('admin', 'manager', 'staff', 'viewer') then
+    raise exception 'Please choose a role.';
+  end if;
+  v_perms := coalesce(p_perms, public.role_perms(p_role));
+  if not (v_perms <@ public.role_perms('admin')) then raise exception 'Unknown permission.'; end if;
+  select array_agg(x order by x) into v_perms from (select distinct unnest(v_perms) x) d;
+  v_perms := coalesce(v_perms, '{}');
+  if p_user_id = auth.uid() and not coalesce(p_active, true) then
+    raise exception 'You can''t deactivate your own account.';
+  end if;
+
+  insert into public.user_access (user_id, email, full_name, role, perms, is_active, updated_by_email)
+  values (p_user_id, v_email, nullif(btrim(p_full_name), ''), p_role, v_perms, coalesce(p_active, true), auth.jwt() ->> 'email')
+  on conflict (user_id) do update set
+    email = excluded.email, full_name = excluded.full_name, role = excluded.role, perms = excluded.perms,
+    is_active = excluded.is_active, updated_at = now(), updated_by_email = excluded.updated_by_email
+  returning * into v_row;
+
+  perform public._guard_last_admin();
+  return v_row;
+end $$;
+
+-- Deactivate / reactivate a user. Their history is kept.
+create function public.set_user_active(p_user_id uuid, p_active boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._require_perm('manage_users', 'Only an admin can manage users.');
+  if p_user_id = auth.uid() and not p_active then
+    raise exception 'You can''t deactivate your own account.';
+  end if;
+  update public.user_access set is_active = p_active, updated_at = now(), updated_by_email = auth.jwt() ->> 'email'
+  where user_id = p_user_id;
+  if not found then raise exception 'User not found.'; end if;
+  perform public._guard_last_admin();
+end $$;
 
 -- Shared rules for the details of an Inward / Packing & shipping / Scrap entry.
 create function public._validate_header(p_type text, p_reason text, p_reference text) returns void
@@ -193,7 +314,11 @@ declare
   v_party   text := nullif(btrim(p_party), '');
   v_row     public.movements;
 begin
-  perform public._require_user();
+  perform public._require_perm(
+    case p_type when 'opening' then 'manage_items' else p_type end,
+    format('You don''t have permission to record %s. Ask an admin.',
+      case p_type when 'ship' then 'packing & shipping' when 'adjust' then 'count adjustments'
+                  when 'opening' then 'opening stock' else p_type end));
 
   -- Lock the item so two people can't take the last unit at the same time.
   select * into v_item from public.items where id = p_item_id for update;
@@ -278,6 +403,8 @@ begin
   if p_type not in ('inward', 'ship', 'scrap') then
     raise exception 'Unknown entry type "%".', p_type;
   end if;
+  perform public._require_perm(p_type, format('You don''t have permission to record %s. Ask an admin.',
+    case p_type when 'ship' then 'packing & shipping' else p_type end));
   perform public._validate_header(p_type, p_reason, p_reference);
   if p_lines is null or jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0 then
     raise exception 'Add at least one item.';
@@ -313,10 +440,7 @@ declare
   v_balance integer;
   v_row     public.movements;
 begin
-  perform public._require_user();
-  if not public.is_admin() then
-    raise exception 'Only an admin can reverse entries.';
-  end if;
+  perform public._require_perm('reverse', 'Only an admin can reverse entries.');
 
   select * into v_orig from public.movements where id = p_movement_id;
   if not found then raise exception 'Entry not found.'; end if;
@@ -361,6 +485,13 @@ declare
   v_item public.items;
 begin
   perform public._require_user();
+  -- Managers add items freely. People with Inward may set up a product from the list (no opening stock).
+  if not public.has_perm('manage_items') then
+    if not (public.has_perm('inward') and coalesce(p_opening_qty, 0) = 0
+            and exists (select 1 from public.products where lower(sku) = lower(btrim(p_sku)))) then
+      raise exception 'You don''t have permission to add items. Ask an admin.';
+    end if;
+  end if;
 
   if nullif(btrim(p_sku), '') is null then raise exception 'Item code (SKU) is required.'; end if;
   if nullif(btrim(p_name), '') is null then raise exception 'Item name is required.'; end if;
@@ -401,7 +532,7 @@ declare
   v_row jsonb;
   v_idx bigint;
 begin
-  perform public._require_user();
+  perform public._require_perm('manage_items', 'You don''t have permission to import items. Ask an admin.');
   if p_rows is null or jsonb_array_length(p_rows) = 0 then
     raise exception 'The file has no item rows.';
   end if;
@@ -435,7 +566,7 @@ declare
   v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
   v_row  public.products;
 begin
-  perform public._require_user();
+  perform public._require_perm('add_products', 'You don''t have permission to add products. Ask an admin.');
   if v_sku = '' then raise exception 'Product SKU is required.'; end if;
   if exists (select 1 from public.products where lower(sku) = lower(v_sku)) then
     raise exception 'A product with SKU "%" is already in the list.', v_sku;
@@ -450,8 +581,7 @@ end $$;
 create function public.remove_product(p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public._require_user();
-  if not public.is_admin() then raise exception 'Only an admin can remove products.'; end if;
+  perform public._require_perm('manage_products', 'Only an admin can remove products.');
   delete from public.products where id = p_id;
   if not found then raise exception 'Product not found.'; end if;
 end $$;
@@ -463,8 +593,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   v_added integer;
 begin
-  perform public._require_user();
-  if not public.is_admin() then raise exception 'Only an admin can upload the product list.'; end if;
+  perform public._require_perm('manage_products', 'Only an admin can upload the product list.');
   with src as (
     select distinct on (lower(s)) s as sku, coalesce(nullif(n, ''), s) as name
     from (
@@ -488,21 +617,30 @@ end $$;
 -- ---------------------------------------------------------------------
 alter table public.items     enable row level security;
 alter table public.movements enable row level security;
-alter table public.admins    enable row level security;
+alter table public.user_access enable row level security;
 alter table public.products  enable row level security;
 
-create policy "signed-in users can view items"     on public.items     for select to authenticated using (true);
-create policy "signed-in users can edit items"     on public.items     for update to authenticated using (true) with check (true);
-create policy "signed-in users can view movements" on public.movements for select to authenticated using (true);
-create policy "signed-in users can view products"  on public.products  for select to authenticated using (true);
+create policy "active users can view items"      on public.items     for select to authenticated using (public.has_access());
+create policy "item managers can edit items"     on public.items     for update to authenticated
+  using (public.has_perm('manage_items')) with check (public.has_perm('manage_items'));
+create policy "active users can view movements"  on public.movements for select to authenticated using (public.has_access());
+create policy "active users can view products"   on public.products  for select to authenticated using (public.has_access());
+create policy "users see themselves, admins see everyone" on public.user_access for select to authenticated
+  using (user_id = auth.uid() or public.has_perm('manage_users'));
 
-revoke all on public.items, public.movements, public.stock_levels, public.admins, public.products from anon, authenticated;
-grant select on public.items, public.movements, public.stock_levels, public.products to authenticated;
+revoke all on public.items, public.movements, public.stock_levels, public.user_access, public.products from anon, authenticated;
+grant select on public.items, public.movements, public.stock_levels, public.products, public.user_access to authenticated;
 -- Item code is permanent; everything else on an item can be edited.
 grant update (name, category, kind, model_number, unit, reorder_level, notes, is_active) on public.items to authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 grant execute on function public.is_admin() to authenticated;
+grant execute on function public.has_perm(text) to authenticated;
+grant execute on function public.has_access() to authenticated;
+grant execute on function public.role_perms(text) to authenticated;
+grant execute on function public.my_access() to authenticated;
+grant execute on function public.set_user_access(uuid, text, text, text[], boolean) to authenticated;
+grant execute on function public.set_user_active(uuid, boolean) to authenticated;
 grant execute on function public.record_movement(uuid, text, integer, text, text, text, text, uuid) to authenticated;
 grant execute on function public.record_batch(text, jsonb, text, text, text, text) to authenticated;
 grant execute on function public.reverse_movement(bigint, text) to authenticated;

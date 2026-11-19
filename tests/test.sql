@@ -1,8 +1,16 @@
 -- Rule tests. Every line marked "-- expect error" must fail with the message shown in the output.
 \set ON_ERROR_STOP 0
 \set VERBOSITY terse
-insert into auth.users values ('11111111-1111-1111-1111-111111111111','admin@example.com'), ('22222222-2222-2222-2222-222222222222','staff@example.com');
-insert into public.admins (user_id) values ('11111111-1111-1111-1111-111111111111');
+insert into auth.users values ('11111111-1111-1111-1111-111111111111','admin@example.com'), ('22222222-2222-2222-2222-222222222222','staff@example.com'),
+  ('44444444-4444-4444-4444-444444444444','viewer@example.com'), ('55555555-5555-5555-5555-555555555555','packer@example.com'),
+  ('66666666-6666-6666-6666-666666666666','gone@example.com'), ('77777777-7777-7777-7777-777777777777','new@example.com');
+insert into public.user_access (user_id, email, role, perms) values
+  ('11111111-1111-1111-1111-111111111111','admin@example.com','admin', public.role_perms('admin')),
+  ('22222222-2222-2222-2222-222222222222','staff@example.com','manager', public.role_perms('manager')),
+  ('44444444-4444-4444-4444-444444444444','viewer@example.com','viewer', public.role_perms('viewer')),
+  ('55555555-5555-5555-5555-555555555555','packer@example.com','staff', array['ship']);
+insert into public.user_access (user_id, email, role, perms, is_active) values
+  ('66666666-6666-6666-6666-666666666666','gone@example.com','manager', public.role_perms('manager'), false);
 
 set role anon;
 select count(*) from items;                                         -- expect error
@@ -94,3 +102,53 @@ select remove_product((select id from products where sku='X2'));
 select remove_product('00000000-0000-0000-0000-000000000000');                         -- expect error: not found
 reset role;
 select sku, name, source from products order by sku;
+
+-- ---------- permissions ----------
+\echo '--- viewer: read-only'
+set role authenticated;
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+select count(*) > 0 as viewer_can_read from stock_levels;
+select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',(select id from items where sku='PZ-KB'),'quantity',1)), null, 'V-1');   -- expect error
+select record_movement((select id from items where sku='PZ-KB'),'adjust',1);                                                              -- expect error
+select add_product('Viewer product');                                                                                                     -- expect error
+select create_item('V1','x','prizes','x');                                                                                                -- expect error
+update items set reorder_level = 1 where sku='PZ-KB';                                                                                     -- 0 rows (policy)
+select * from my_access();
+select count(*) as viewer_sees_users from user_access;                                                                                    -- 1 (self)
+\echo '--- packer: ship only'
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select type from record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',(select id from items where sku='PZ-KB'),'quantity',1)), null, 'P-1');
+select record_batch('inward', jsonb_build_array(jsonb_build_object('item_id',(select id from items where sku='PZ-KB'),'quantity',1)), 'Other', null);  -- expect error
+select record_batch('scrap', jsonb_build_array(jsonb_build_object('item_id',(select id from items where sku='PZ-KB'),'quantity',1)), 'Lost', null);   -- expect error
+\echo '--- deactivated user sees nothing, can do nothing'
+set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
+set request.jwt.claims = '{"email":"gone@example.com"}';
+select count(*) as gone_sees_items from items;
+select count(*) as gone_sees_products from products;
+select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',(select id from items where sku='PZ-KB'),'quantity',1)), null, 'G-1');  -- expect error
+\echo '--- staff with inward may set up a listed product (no opening stock) but not other items'
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select role, perms from set_user_access('55555555-5555-5555-5555-555555555555', 'Pat Packer', 'staff', null, true);   -- back to staff defaults
+select sku from add_product('Listed Sticker');
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select sku from create_item('Listed Sticker','Listed Sticker','print','Stickers');
+select create_item('Unlisted','x','print','Stickers');                           -- expect error: not in product list
+select create_item('Listed Sticker 2','x','print','Stickers',null,'pcs',0,null,5);  -- expect error
+select set_user_access('44444444-4444-4444-4444-444444444444', null, 'admin');     -- expect error: staff can't manage users
+\echo '--- admin manages users'
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select role, perms, is_active from set_user_access('77777777-7777-7777-7777-777777777777', 'New Person', 'staff', array['ship','scrap','ship'], true);  -- custom perms, de-duplicated
+select set_user_access('77777777-7777-7777-7777-777777777777', null, 'staff', array['fly']);   -- expect error: unknown permission
+select set_user_access('77777777-7777-7777-7777-777777777777', null, 'boss');                  -- expect error: role
+select set_user_active('11111111-1111-1111-1111-111111111111', false);                          -- expect error: self
+select set_user_access('11111111-1111-1111-1111-111111111111', null, 'manager');                -- expect error: last admin
+select set_user_active('77777777-7777-7777-7777-777777777777', false);
+select is_active from user_access where user_id='77777777-7777-7777-7777-777777777777';
+select count(*) as admin_sees_users from user_access;
+insert into user_access(user_id, role) values ('77777777-7777-7777-7777-777777777777','admin');  -- expect error: direct write blocked
+reset role;
