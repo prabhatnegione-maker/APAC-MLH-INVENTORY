@@ -51,6 +51,7 @@
     x: P('<path d="M6 6l12 12M18 6L6 18"/>'),
     logout: P('<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H3"/>'),
     users: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.5a3.5 3.5 0 010 7M21.5 20a6.5 6.5 0 00-4-6"/>'),
+    camera: P('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13.5" r="3.5"/>'),
     tag: P('<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
     ship: P('<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'),
     inward: P('<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M3 14v5a2 2 0 002 2h14a2 2 0 002-2v-5"/>'),
@@ -336,6 +337,7 @@
   // ------------------------------------------------------------ Inventory
   async function viewInventory(view, params, isStale) {
     const stock = await store.listStock();
+    const photos = await store.photoUrls(stock.map((x) => x.photo_path).filter(Boolean));
     if (isStale()) return;
     const f = { q: '', cat: params.get('cat') || '', kind: '', status: params.get('status') || '', archived: false };
 
@@ -389,7 +391,8 @@
       $('#count').textContent = `${rows.length} item${rows.length === 1 ? '' : 's'}`;
       $('#rows').innerHTML = rows.length ? rows.map((i) => `
         <tr class="clickable" data-id="${esc(i.id)}">
-          <td><div class="main-line">${esc(i.name)}</div><div class="sub-line"><span class="mono">${esc(i.sku)}</span>${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></td>
+          <td><div class="item-cell">${i.photo_path && photos[i.photo_path] ? `<img class="thumb" src="${esc(photos[i.photo_path])}" alt="" loading="lazy">` : `<span class="thumb thumb-empty">${ICON['cat_' + i.category] || ''}</span>`}
+            <div><div class="main-line">${esc(i.name)}</div><div class="sub-line"><span class="mono">${esc(i.sku)}</span>${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></div></div></td>
           <td><div>${esc(catLabel(i.category))}</div><div class="sub-line">${esc(i.kind)}</div></td>
           <td class="num"><b>${fmtN(i.on_hand)}</b> <span class="sub-line">${esc(i.unit)}</span>${i.out_at_events ? `<div class="sub-line" style="color:var(--accent-text)">+${fmtN(i.out_at_events)} at events</div>` : ''}</td>
           <td class="num">${fmtN(i.reorder_level)}</td>
@@ -529,6 +532,7 @@
     if (isStale()) return;
     const admin = can('manage_products');
     const canSetUp = can('manage_items') || can('inward');
+    productIndex = new Map(products.map((p) => [p.id, p]));
     const bySku = new Map(stock.map((i) => [i.sku.toLowerCase(), i]));
     // Everyone sees products that are set up in inventory. Admins can also list dormant ones
     // (in the product list but never set up). Dormant products still appear when adding items / inward.
@@ -564,7 +568,7 @@
       $('#rows').innerHTML = rows.length ? rows.slice(0, 500).map((p) => {
         const inv = bySku.get(p.sku.toLowerCase());
         return `<tr>
-          <td class="wrap"><div class="main-line">${esc(p.name)}</div>${p.name !== p.sku ? `<div class="sub-line mono">${esc(p.sku)}</div>` : ''}</td>
+          <td class="wrap"><div class="main-line">${inv ? itemLink(inv.id, p.name) : `<a href="#" class="name-link" data-open-product="${esc(p.id)}">${esc(p.name)}</a>`}</div>${p.name !== p.sku ? `<div class="sub-line mono">${esc(p.sku)}</div>` : ''}</td>
           <td>${inv ? `<a href="#" data-open="${esc(inv.id)}"><span class="badge ok">In inventory</span></a> <span class="sub-line">${esc(catLabel(inv.category))} · ${fmtN(inv.on_hand)} ${esc(inv.unit)}</span>` : '<span class="badge plain">Dormant</span>'}</td>
           <td style="color:var(--text-3)">${p.source === 'csv' ? 'Product list' : esc(who(p.created_by_email) || 'Added by hand')}</td>
           <td style="text-align:right"><div class="row-actions" style="justify-content:flex-end">
@@ -618,12 +622,69 @@
     draw();
   }
 
+  // ------------------------------------------------------------ Links, product details, photo viewer
+  // Any element with data-open-item / data-open-product opens that item's or product's details.
+  let productIndex = new Map();
+  document.addEventListener('click', (e) => {
+    const it = e.target.closest('[data-open-item]');
+    if (it) { e.preventDefault(); e.stopPropagation(); openItem(it.dataset.openItem); return; }
+    const pr = e.target.closest('[data-open-product]');
+    if (pr) { e.preventDefault(); e.stopPropagation(); openProduct(pr.dataset.openProduct); }
+  });
+  const itemLink = (id, name) => `<a href="#" class="name-link" data-open-item="${esc(id)}">${esc(name)}</a>`;
+
+  // Details for a product from the list that has never been set up (no stock yet).
+  function openProduct(id) {
+    const p = productIndex.get(id);
+    if (!p) return;
+    const canSetUp = can('manage_items') || can('inward');
+    const admin = can('manage_products');
+    openModal({
+      title: p.name, submitLabel: canSetUp ? 'Set up this product' : 'Close',
+      body: `<div class="meta-grid" style="margin-top:0">
+          <div><div class="k">SKU</div><div class="v mono">${esc(p.sku)}</div></div>
+          <div><div class="k">Status</div><div class="v"><span class="badge plain">Dormant</span></div></div>
+          <div><div class="k">Added</div><div class="v">${p.source === 'csv' ? 'Product list' : esc(who(p.created_by_email) || 'By hand')}${p.created_at ? ' · ' + fmtDay(p.created_at) : ''}</div></div>
+        </div>
+        <p class="setup-note" style="margin:0">This product is in the product list but has no stock yet.
+          ${canSetUp ? 'Set it up (choose its category) to start tracking stock and add a photo.' : 'It gets its own details page once someone adds stock for it.'}</p>
+        ${admin ? '<div style="margin-top:14px"><button type="button" class="btn sm danger" id="prod-remove">Remove from product list</button></div>' : ''}`,
+      onMount: (m) => {
+        const r = $('#prod-remove', m);
+        if (r) r.onclick = () => {
+          $('[data-close]', m).click();
+          confirmModal(`Remove ${p.name}?`, 'It will no longer appear when people add items. You can add it back any time.', 'Remove', 'out-btn',
+            async () => { await store.removeProduct(p.id); toast('Product removed'); refresh(); });
+        };
+      },
+      onSubmit: async () => {
+        if (!canSetUp) return;
+        setTimeout(async () => {
+          const item = await openItemForm('', p, { noOpening: !can('manage_items') });
+          if (item) { refresh(); openItem(item.id); }
+        }, 0);
+      },
+    });
+  }
+
+  function openLightbox(src, alt) {
+    const lb = document.createElement('div');
+    lb.className = 'lightbox';
+    lb.innerHTML = `<img src="${esc(src)}" alt="${esc(alt)}"><button type="button" class="icon-btn lb-close" aria-label="Close">${ICON.x}</button>`;
+    document.body.append(lb);
+    const close = () => { lb.remove(); openLayers = openLayers.filter((f) => f !== close); };
+    openLayers.push(close);
+    lb.onclick = close;
+  }
+
   // ------------------------------------------------------------ Item drawer
   let closeDrawer = null;
   async function openItem(id) {
     const [stock, moves] = await Promise.all([store.listStock(), store.listMovements({ itemId: id, limit: 50 })]);
     const i = stock.find((x) => x.id === id);
     if (!i) return toast('Item not found', 'error');
+    const photo = i.photo_path ? (await store.photoUrls([i.photo_path]))[i.photo_path] : null;
+    const canPhoto = can('manage_items');
     if (closeDrawer) closeDrawer();
     const ov = document.createElement('div'); ov.className = 'overlay';
     const d = document.createElement('aside'); d.className = 'drawer';
@@ -634,6 +695,12 @@
         <button class="icon-btn" data-close aria-label="Close">${ICON.x}</button>
       </div>
       <div class="drawer-body">
+        ${photo || canPhoto ? `<div class="photo-box">
+          ${photo ? `<img class="item-photo" src="${esc(photo)}" alt="${esc(i.name)}" title="Click to view full size">`
+            : `<button type="button" class="photo-empty" id="photo-add">${ICON.camera}<span>Add a photo</span><small>JPG, PNG or WebP</small></button>`}
+          ${photo && canPhoto ? `<div class="photo-actions"><button type="button" class="btn sm" id="photo-change">${ICON.camera}Change photo</button><button type="button" class="btn sm danger" id="photo-remove">Remove photo</button></div>` : ''}
+          <input type="file" id="photo-file" accept="image/jpeg,image/png,image/webp" hidden>
+        </div>` : ''}
         <div class="big-stock"><span class="n">${fmtN(i.on_hand)}</span><span style="color:var(--text-3)">${esc(i.unit)} in the warehouse</span><span style="margin-left:auto">${statusBadge(i)}</span></div>
         ${i.out_at_events ? `<div class="avail" style="margin:-6px 0 16px"><div><div class="label">Out at events</div><div class="val">${fmtN(i.out_at_events)} ${esc(i.unit)}</div></div>
           ${can('inward') ? `<a class="btn sm" href="#/inward?item=${q}&source=${encodeURIComponent(L.EVENT_RETURN)}">Record return</a>` : ''}</div>` : ''}
@@ -672,6 +739,21 @@
     ov.onclick = close;
     $('[data-close]', d).onclick = close;
     $$('a.btn', d).forEach((a) => a.addEventListener('click', close));
+
+    const img = $('.item-photo', d);
+    if (img) img.onclick = () => openLightbox(photo, i.name);
+    const fileIn = $('#photo-file', d);
+    const pick = () => fileIn && fileIn.click();
+    ['#photo-add', '#photo-change'].forEach((sel) => { const b = $(sel, d); if (b) b.onclick = pick; });
+    if (fileIn) fileIn.onchange = async () => {
+      const f = fileIn.files[0]; if (!f) return;
+      const box = $('.photo-box', d); box.classList.add('busy');
+      try { await store.setItemPhoto(i.id, f); toast('Photo saved'); refresh(); openItem(i.id); }
+      catch (ex) { toast(ex.message, 'error'); box.classList.remove('busy'); fileIn.value = ''; }
+    };
+    const rm = $('#photo-remove', d);
+    if (rm) rm.onclick = () => confirmModal(`Remove the photo of ${i.name}?`, 'You can add a new one any time.', 'Remove photo', 'out-btn',
+      async () => { await store.removeItemPhoto(i.id); toast('Photo removed'); refresh(); openItem(i.id); });
 
     if ($('#edit', d)) $('#edit', d).onclick = () => openModal({
       title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes', onMount: wireKind,
@@ -956,7 +1038,7 @@
         const isRev = reversed.has(m.id);
         return `<tr class="${isRev ? 'muted' : ''}">
           <td><div>${fmtShort(m.created_at)}</div><div class="sub-line">#${m.id}</div></td>
-          <td><div class="main-line">${esc(m.item ? m.item.name : '')}</div><div class="sub-line mono">${esc(m.item ? m.item.sku : '')}</div></td>
+          <td><div class="main-line">${m.item ? itemLink(m.item_id, m.item.name) : ''}</div><div class="sub-line mono">${esc(m.item ? m.item.sku : '')}</div></td>
           <td>${typeBadge(m.type)}${isRev ? '<div class="sub-line">Reversed</div>' : ''}</td>
           <td class="num">${signed(m.qty_change)}</td>
           <td class="num">${fmtN(m.balance_after)}</td>

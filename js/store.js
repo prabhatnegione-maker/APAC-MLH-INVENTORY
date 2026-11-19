@@ -8,6 +8,31 @@
   const L = window.InvLogic;
   const DEMO_KEY = 'warehouse-inventory-demo-v3';
   const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+  const PHOTO_BUCKET = 'item-photos';
+
+  // Shrink a photo before upload: longest side 1600px, JPEG. Keeps uploads fast and small.
+  function prepareImage(file, maxSide = 1600) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\/(jpeg|png|webp|gif)$/i.test(file.type)) {
+        reject(new Error('Please choose a JPG, PNG or WebP photo.')); return;
+      }
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that photo.'))), 'image/jpeg', 0.85);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that photo. Try a JPG or PNG.')); };
+      img.src = url;
+    });
+  }
+  const blobToDataUrl = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
 
   function filterMovements(list, opts) {
     let out = list;
@@ -60,6 +85,18 @@
     async addProduct(input) { const r = L.addProduct(this.state, input, this.ctx); this._save(); return r; }
     async removeProduct(id) { L.removeProduct(this.state, id, this.ctx); this._save(); }
     async importProducts(rows) { const n = L.importProducts(this.state, rows, this.ctx); this._save(); return n; }
+    // Photos (demo keeps a small copy in this browser)
+    async setItemPhoto(itemId, file) {
+      const item = this.state.items.find((i) => i.id === itemId); if (!item) throw new Error('Item not found.');
+      const before = item.photo_path;
+      item.photo_path = await blobToDataUrl(await prepareImage(file, 900));
+      try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); }
+      catch (e) { item.photo_path = before; throw new Error('This browser has no room for more demo photos.'); }
+    }
+    async removeItemPhoto(itemId) {
+      const item = this.state.items.find((i) => i.id === itemId); if (item) { item.photo_path = null; this._save(); }
+    }
+    async photoUrls(paths) { const m = {}; paths.forEach((p) => { if (p) m[p] = p; }); return m; }
     // Team (demo only keeps it in this browser; the live version creates real logins)
     _team() {
       if (!this.state.team) this.state.team = [{ user_id: 'demo', email: 'Demo user', full_name: 'Demo user', role: 'admin', perms: L.ROLE_PERMS.admin.slice(), is_active: true, created_at: new Date().toISOString() }];
@@ -148,6 +185,38 @@
       return data;
     }
     async listTeam() { return check(await this.sb.from('user_access').select('*').order('created_at')); }
+    // Photos live in a private bucket; the app shows them through short-lived signed links.
+    async setItemPhoto(itemId, file) {
+      const blob = await prepareImage(file);
+      const rows = check(await this.sb.from('items').select('photo_path').eq('id', itemId));
+      const old = rows && rows[0] ? rows[0].photo_path : null;
+      const path = `${itemId}/${Date.now()}.jpg`;
+      const up = await this.sb.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) throw new Error(/row-level|policy|unauthor/i.test(up.error.message) ? "You don't have permission to change photos." : up.error.message);
+      const res = await this.sb.from('items').update({ photo_path: path }).eq('id', itemId).select('id');
+      if (res.error || !res.data || !res.data.length) {
+        await this.sb.storage.from(PHOTO_BUCKET).remove([path]);
+        throw new Error(res.error ? res.error.message : "You don't have permission to change photos.");
+      }
+      if (old) await this.sb.storage.from(PHOTO_BUCKET).remove([old]);
+    }
+    async removeItemPhoto(itemId) {
+      const rows = check(await this.sb.from('items').select('photo_path').eq('id', itemId));
+      const old = rows && rows[0] ? rows[0].photo_path : null;
+      const res = await this.sb.from('items').update({ photo_path: null }).eq('id', itemId).select('id');
+      if (res.error || !res.data || !res.data.length) throw new Error(res.error ? res.error.message : "You don't have permission to change photos.");
+      if (old) await this.sb.storage.from(PHOTO_BUCKET).remove([old]);
+    }
+    async photoUrls(paths) {
+      this._urlCache = this._urlCache || {};
+      const now = Date.now();
+      const need = [...new Set(paths)].filter((p) => p && !(this._urlCache[p] && this._urlCache[p].exp > now));
+      if (need.length) {
+        const { data, error } = await this.sb.storage.from(PHOTO_BUCKET).createSignedUrls(need, 3600);
+        if (!error && data) data.forEach((d) => { if (d.signedUrl) this._urlCache[d.path] = { url: d.signedUrl, exp: now + 50 * 60 * 1000 }; });
+      }
+      const m = {}; paths.forEach((p) => { if (p && this._urlCache[p]) m[p] = this._urlCache[p].url; }); return m;
+    }
     async createUser(u) { return this._admin({ action: 'create', ...u }); }
     async setUserAccess(userId, a) {
       return check(await this.sb.rpc('set_user_access', { p_user_id: userId, p_full_name: a.full_name || null, p_role: a.role, p_perms: a.perms, p_active: true }));

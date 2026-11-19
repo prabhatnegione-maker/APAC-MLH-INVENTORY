@@ -152,3 +152,25 @@ select is_active from user_access where user_id='77777777-7777-7777-7777-7777777
 select count(*) as admin_sees_users from user_access;
 insert into user_access(user_id, role) values ('77777777-7777-7777-7777-777777777777','admin');  -- expect error: direct write blocked
 reset role;
+
+-- ---------- item photos ----------
+\echo '--- photos'
+set role authenticated;
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+insert into storage.objects (bucket_id, name) values ('item-photos', 'x/viewer.jpg');                    -- expect error: viewer can't upload
+update items set photo_path = 'x/viewer.jpg' where sku = 'PZ-KB';                                        -- 0 rows: viewer can't edit items
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+set request.jwt.claims = '{"email":"staff@example.com"}';
+insert into storage.objects (bucket_id, name) values ('item-photos', 'kb/1.jpg');                        -- manager can upload
+update items set photo_path = 'kb/1.jpg' where sku = 'PZ-KB';
+select sku, photo_path from stock_levels where sku = 'PZ-KB';
+insert into storage.objects (bucket_id, name) values ('other-bucket', 'kb/1.jpg');                       -- expect error: other buckets not allowed
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+select count(*) as viewer_sees_photos from storage.objects where bucket_id = 'item-photos';               -- 1
+delete from storage.objects where bucket_id = 'item-photos';                                              -- 0 rows: viewer can't delete
+set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
+set request.jwt.claims = '{"email":"gone@example.com"}';
+select count(*) as deactivated_sees_photos from storage.objects;                                          -- 0
+reset role;

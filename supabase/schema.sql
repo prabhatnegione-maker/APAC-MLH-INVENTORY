@@ -35,6 +35,7 @@ create table public.items (
   unit          text not null default 'pcs' check (btrim(unit) <> ''),
   reorder_level integer not null default 0 check (reorder_level >= 0),
   notes         text,
+  photo_path    text,          -- file in the private 'item-photos' storage bucket
   is_active     boolean not null default true,
   created_at    timestamptz not null default now(),
   created_by    uuid default auth.uid(),
@@ -631,7 +632,7 @@ create policy "users see themselves, admins see everyone" on public.user_access 
 revoke all on public.items, public.movements, public.stock_levels, public.user_access, public.products from anon, authenticated;
 grant select on public.items, public.movements, public.stock_levels, public.products, public.user_access to authenticated;
 -- Item code is permanent; everything else on an item can be edited.
-grant update (name, category, kind, model_number, unit, reorder_level, notes, is_active) on public.items to authenticated;
+grant update (name, category, kind, model_number, unit, reorder_level, notes, is_active, photo_path) on public.items to authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 grant execute on function public.is_admin() to authenticated;
@@ -649,3 +650,21 @@ grant execute on function public.import_items(jsonb) to authenticated;
 grant execute on function public.add_product(text, text) to authenticated;
 grant execute on function public.remove_product(uuid) to authenticated;
 grant execute on function public.import_products(jsonb) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Item photos: private storage bucket (images up to 5 MB)
+-- Active users can view photos; people who can manage items can add/replace/remove them.
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('item-photos', 'item-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do nothing;
+
+create policy "active users can view item photos" on storage.objects for select to authenticated
+  using (bucket_id = 'item-photos' and public.has_access());
+create policy "item managers can upload item photos" on storage.objects for insert to authenticated
+  with check (bucket_id = 'item-photos' and public.has_perm('manage_items'));
+create policy "item managers can replace item photos" on storage.objects for update to authenticated
+  using (bucket_id = 'item-photos' and public.has_perm('manage_items'))
+  with check (bucket_id = 'item-photos' and public.has_perm('manage_items'));
+create policy "item managers can delete item photos" on storage.objects for delete to authenticated
+  using (bucket_id = 'item-photos' and public.has_perm('manage_items'));
