@@ -1,0 +1,33 @@
+# Change log
+
+Newest first. Database changes list the migration that applies them to the live project.
+
+## 2026-11-20
+- **Bulk actions on Orders:** tick several orders (or select all) to **Pack selected** or **Delete**.
+- **Packing several orders:** arrows and numbered dots to move between orders, a combined pick list
+  (total to pick per item, stock on hand, shortages, lines not ready). After packing one order it
+  moves on to the next.
+- **Orders from ShipStation** (migration `007_orders`): CSV import with automatic column detection and
+  an India-only filter; order details (requested vs. packed); SKU matching that is remembered;
+  cancel / reopen; admin delete; Packing & shipping linked to orders; order numbers link to the order
+  everywhere.
+- **Phone layout:** Menu button with labelled pages; tables turn into cards; nothing scrolls sideways.
+- **Photo compression** (migration `006_small_photos`): photos shrink to max 800 px and about 60 KB
+  before upload; storage refuses anything over 200 KB.
+
+## 2026-11-19
+- **Item photos** (migration `005_item_photos`): add / change / remove (Admins, Managers), full-size
+  view, thumbnails in Inventory.
+- Any product name opens its details (Products, Inventory, History, Dashboard); dormant products open a
+  details window.
+- Products page shows set-up products by default; admins can list dormant ones.
+- MLH logo links to the dashboard.
+- **Users, roles and permissions** (migration `004`): Team page, permission matrix, per-person tweaks,
+  temporary passwords, deactivation, `admin-users` edge function.
+- **Product list** (migration `003`): global SKU list (303 products, apparel removed); category and
+  kind required the first time a product gets stock; admins remove / upload, everyone else can add.
+- **Operations flows** (migration `002`): Partner prizes and Event supplies categories; kinds; Inward
+  (purchase order / return order / event return), Packing & shipping, Scrap as separate multi-item
+  flows; only admins can reverse.
+- MLH logo and shipping favicon; deployed on Vercel + Supabase.
+- First version: ledger-based stock, dashboard, inventory, history, CSV import/export, demo mode.

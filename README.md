@@ -1,6 +1,9 @@
-# Warehouse Inventory
+# Warehouse Inventory (MLH APAC)
 
-A simple web dashboard to run the warehouse: what's on the shelves, what goes out in orders, what comes back, and what gets scrapped.
+A simple web dashboard to run the warehouse: what's on the shelves, what goes out for each order, what comes back, and what gets scrapped.
+
+- **Live:** https://apacinventory.vercel.app (Vercel, auto-deploys from `main`) with Supabase for data and logins.
+- **Picking this project up again?** Read [docs/HANDBOOK.md](docs/HANDBOOK.md) (how everything works and why) and [docs/CHANGELOG.md](docs/CHANGELOG.md) (what changed and when).
 
 **Categories and kinds**: every item has a category and a kind. A product from the product list must be given its category and kind (once) before any stock can be added for it:
 
@@ -15,7 +18,8 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, event supplies currently out at events
 - **Products**: shows products that are set up in inventory. Admins can also switch to **Dormant** (in the product list but never set up). The full list (SKU + name, from the global All_Products list) is what people pick from when adding items or recording inward. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
 - **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
-- **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it
+- **Orders**: orders imported from a **ShipStation** CSV export (India only by default). Each order shows what was asked for vs. what was packed. Tick several orders to **pack** or **delete** them together.
+- **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it. Choose an imported order to fill in what's left to pack and link the stock to that order. Packing several orders shows arrows between them and one combined **pick list**.
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
 - **Scrap**: write off outdated / damaged material, tracked separately from shipments
 - **History**: every entry, who made it and when. **Only admins can reverse entries.**
@@ -23,9 +27,11 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Import items**: set up day-0 stock from a spreadsheet
 - **Physical count**: open any item → "Correct stock after a physical count"
 - **Photos**: open any item → *Add a photo* (Admins and Managers). Click a photo to see it full size. Photos are only for identification, so the app compresses them to about 60 KB (max 800px) before upload; the database refuses anything over 200 KB. They are stored privately in Supabase.
-- Any product name (Inventory, Products, History, Dashboard) opens its details.
+- Any product name (Inventory, Products, History, Dashboard) opens its details, and any linked order number opens the order.
 
-Works on desktop and phone. No build step: plain HTML, CSS and JavaScript.
+Works on desktop and phone (on phones, use the **Menu** button at the top). No build step: plain HTML, CSS and JavaScript.
+
+What this app does **not** track, by design: shipping status / tracking IDs (those stay in ShipStation) and cost.
 
 ---
 
@@ -60,13 +66,13 @@ Rules that are always enforced, by the database itself, not just the screen:
 | Permission | Admin | Manager | Staff | Viewer |
 |---|:-:|:-:|:-:|:-:|
 | View dashboard, inventory, history, export | ✓ | ✓ | ✓ | ✓ |
-| Packing & shipping | ✓ | ✓ | ✓ | – |
+| Packing & shipping, import / match / cancel orders | ✓ | ✓ | ✓ | – |
 | Inward | ✓ | ✓ | ✓ | – |
 | Add products to the list | ✓ | ✓ | ✓ | – |
 | Scrap | ✓ | ✓ | – | – |
 | Physical count adjustment | ✓ | ✓ | – | – |
-| Add / edit / archive items, import | ✓ | ✓ | – | – |
-| Remove products / upload product list | ✓ | – | – | – |
+| Add / edit / archive items, import, photos | ✓ | ✓ | – | – |
+| Remove products / upload product list, delete orders | ✓ | – | – | – |
 | Reverse entries | ✓ | – | – | – |
 | Manage users and permissions | ✓ | – | – | – |
 
@@ -140,7 +146,11 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 
 ## Daily use (for the person entering stock)
 
-- **Packing an order** → **Packing & shipping** → order number → ship to / event → add each item and quantity (press Enter for the next line) → **Pack & ship**.
+- **New orders from ShipStation** → in ShipStation export orders as CSV → **Orders** → **Import orders** → choose the file → check the columns (India only is selected) → **Import orders**. Importing the same file again is safe.
+- **SKU shows "Not matched"** → open the order → **Match** → pick our product. It's remembered for every future order.
+- **Packing one order** → open it on **Orders** → **Pack this order** (or **Packing & shipping** → choose the order). What's left to pack is filled in → adjust if needed → **Pack & ship**.
+- **Packing several orders** → **Orders** → tick them → **Pack selected** → pick everything on the pick list → pack each order (**Pack this order & go to next**), using the arrows to move between orders.
+- **Packing without an imported order** → **Packing & shipping** → type the order number → ship to / event → add each item and quantity (press Enter for the next line) → **Pack & ship**.
 - **Material arrives** → **Inward** → source (Purchase order / Return order / Event return) → its number → items → **Record inward**.
 - **Event supplies come back** → **Inward** → source **Event return** (or open the item and click **Record return**).
 - **Throwing out old material** → **Scrap** → reason (Outdated, Damaged…) → items → **Scrap material**.
@@ -187,14 +197,19 @@ js/config.js          your settings (only file you must edit)
 js/logic.js           inventory rules, used in demo mode + for instant form checks
 js/store.js           saves/loads data (demo: browser; live: Supabase)
 js/app.js             screens and buttons
-supabase/schema.sql   database tables, rules and security (run once in Supabase)
+supabase/schema.sql   database tables, rules and security (fresh install: run once in Supabase)
+supabase/migrations/  upgrades for an existing database, run in order (all applied to the live project)
+supabase/seed_products.sql   the global product list
+supabase/functions/admin-users   server function that creates logins and resets passwords
 tests/                automated checks of the rules (for developers)
+docs/HANDBOOK.md      how everything works, live setup, how to change things safely
+docs/CHANGELOG.md     what changed and when
 ```
 
 ## Good next steps
 
-- **Roles**: e.g. a "viewer" login that can see stock but not change it
+- **Automatic ShipStation sync** (read-only API key, India orders every 15–30 minutes). See the handbook.
+- **Install on phones** (Add to Home screen), later an Android APK
 - **Low-stock alerts** by email or Slack each morning
 - **Barcode / QR scanning** on the Packing & shipping screen using a phone camera
-- **Multiple warehouses / locations**
-- **Suppliers and cost price**, for stock value reports
+- **History beyond 1,000 entries** (paging) and regular backups

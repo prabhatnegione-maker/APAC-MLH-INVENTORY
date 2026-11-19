@@ -1,0 +1,235 @@
+# Maintainer handbook
+
+Everything needed to pick this project up again later: what it is, how the live system is wired,
+how the stock logic works, why things were built the way they were, and how to change it safely.
+For day-to-day use of the app, see the [README](../README.md). For what changed and when, see the
+[change log](CHANGELOG.md).
+
+---
+
+## 1. What this is
+
+A lean warehouse inventory tool for the **MLH APAC warehouse (India)**. It tracks what is on the
+shelves, what goes out for each order, what comes back from events, and what gets scrapped.
+It is used by non-technical operations staff, on desktop and on phones.
+
+What it deliberately does **not** do (decided by the product owner):
+
+- **Shipping status and tracking IDs** stay in ShipStation. This app only records *which stock went
+  to which order*.
+- **Cost / spend** is not tracked.
+- **No direct ShipStation API connection** (yet). Orders come in by CSV export so nothing in this app
+  can affect ShipStation. A read-only sync can be added later (see section 10).
+
+## 2. The live system
+
+| Piece | Where | Notes |
+|---|---|---|
+| Website | https://apacinventory.vercel.app | Vercel project `apac_inventory` (team "moleculeshot"). Auto-deploys every push to `main`. |
+| Code | GitHub `prabhatnegione-maker/APAC-MLH-INVENTORY`, branch `main` | The older repo `MLH-APAC-Inventory` is **not** used. |
+| Database, logins, photos | Supabase project `warehouse-inventory` (ref `jycrhomjigeyyhfwrklx`, region ap-south-1 / Mumbai) | Free plan. |
+| Server function | Supabase Edge Function `admin-users` | Creates logins, resets passwords, deactivates users (uses the secret service key server-side only). |
+| Settings | `js/config.js` | Supabase URL + **publishable** key (safe to be public), company name, logo. |
+
+- The **publishable/anon key** in `js/config.js` is meant to be public. Security comes from the database
+  rules (row level security + permission checks in every function). **Never** put the
+  `service_role` / secret key in the website.
+- The first admin is the product owner's MLH account. Further users are added from the **Team** page.
+- Free-plan Supabase pauses after about a week with no activity; click **Restore** in the dashboard,
+  no data is lost.
+
+## 3. How the code is organised
+
+No build step. Plain HTML, CSS and JavaScript, served as static files.
+
+```
+index.html                    loads everything
+css/styles.css                all styling (desktop + phone layouts at the bottom)
+js/config.js                  settings (keys, name, logo)
+js/logic.js                   the inventory rules in JavaScript: used by demo mode and for instant
+                              form checks. Mirrors the database rules.
+js/store.js                   data layer with two interchangeable stores:
+                                LocalStore    — demo mode, saves in the browser (no keys in config)
+                                SupabaseStore — live mode, talks to Supabase
+js/app.js                     every screen, form and button
+assets/                       logo, favicon
+supabase/schema.sql           the complete database for a FRESH install
+supabase/migrations/NNN_*.sql upgrades for an existing database (run in order)
+supabase/seed_products.sql    the global product list (303 SKUs, apparel removed)
+supabase/functions/admin-users  edge function for user management
+tests/                        automated checks (see section 8)
+docs/                         this handbook and the change log
+```
+
+**Golden rule:** every stock rule lives in the **database** (`schema.sql` functions). `logic.js` repeats
+the same rules so demo mode works and forms can warn early, but the database is what enforces them.
+If you change a rule, change it in both places and in the tests.
+
+## 4. How stock works (the "brain")
+
+Stock is never typed in. Every change is an **entry** in an append-only ledger (`movements`):
+
+| Type | Effect | Required |
+|---|---|---|
+| `opening` | + | once per item (day 0) |
+| `inward` | + | source: Purchase order / Return order / Event return / Other; PO / return number for the first two |
+| `ship` | − | order number (or a linked imported order) |
+| `scrap` | − | reason |
+| `adjust` | ± difference | the counted quantity (physical count) |
+| `reversal` | opposite of the original | admin only, with a note |
+
+- **Stock on hand = sum of all entries** for the item (view `stock_levels`).
+- **Out at events** (event supplies only) = shipped − event returns.
+- Stock can never go below zero; the item row is locked while an entry is saved, so two people
+  can't take the last unit.
+- Multi-item entries (`record_batch`) are all-or-nothing.
+- Entries can't be edited or deleted (a trigger blocks it). Mistakes are fixed by **Reverse**.
+- Items are archived, never deleted. SKUs are unique (case-insensitive) and permanent.
+
+**Categories and kinds:** Partner prizes, Print material (kind must be Stickers / Postcards / Flyers /
+Business cards / Other print), Consumables, Event supplies (returnable). Lists are at the top of
+`js/logic.js`; print kinds and the category list are also enforced in the database.
+
+**Product list vs. items:** `products` is the global SKU list people pick from. A product becomes an
+**item** (with stock) the first time someone sets it up and gives it a category and kind. Products
+never set up are "dormant". Items and products are linked by SKU.
+
+## 5. Orders (ShipStation)
+
+1. Someone exports orders from ShipStation as CSV (one row per item) and uploads it on **Orders**.
+2. The import window guesses the columns (`Order - Number`, `Item - SKU`, `Item - Qty`,
+   `Date - Order Date`, `Ship To - Country`, `Ship To - Company`, and common variants: see
+   `ORDER_FIELDS` in `js/logic.js`). The user can change them. It defaults to **India only**.
+3. Only order number, date, event (ship-to company), country and item lines are stored. No names,
+   phones or addresses.
+4. Re-importing is safe: an order number that already exists is skipped. The whole file is checked
+   first; one bad row means nothing is imported, with a row-numbered error.
+5. Each order line is matched to our product/item **by SKU**. If ShipStation writes a SKU differently,
+   someone clicks **Match** once; the match is stored in `sku_matches` and applies to all past and
+   future orders.
+6. **Packing**: Packing & shipping can pick an order (or several, from the Orders list). It fills in
+   what is still to pack. Every `ship` entry made this way stores `order_id`, and the order number
+   becomes the entry's reference. Reversals keep the link.
+7. Order progress is calculated, not stored: `open` (to pack) → `partly_packed` → `packed`, or
+   `cancelled` (set by hand; can be reopened). See views `order_line_status` and `order_summary`.
+8. Several orders at once: tick them on the Orders page → **Pack selected** →
+   `#/ship?orders=id1,id2,…&i=N`. The top panel has arrows / numbered dots between orders and a
+   combined **pick list** (remaining quantity per item across all selected orders, stock on hand,
+   shortages, lines that can't be packed yet). After packing one order it jumps to the next.
+9. Admins can delete wrongly imported orders, but never one that already has stock packed (cancel
+   it instead).
+
+Permissions: anyone with **Packing & shipping** can import orders, match SKUs and cancel/reopen.
+Deleting orders needs **Remove products** (admins).
+
+## 6. Users and permissions
+
+Roles are presets; individual ticks can be changed per person on the Team page.
+
+| Permission (code) | Admin | Manager | Staff | Viewer |
+|---|:-:|:-:|:-:|:-:|
+| view (everyone active) | ✓ | ✓ | ✓ | ✓ |
+| `ship` packing & shipping, orders | ✓ | ✓ | ✓ | – |
+| `inward` | ✓ | ✓ | ✓ | – |
+| `add_products` | ✓ | ✓ | ✓ | – |
+| `scrap` | ✓ | ✓ | – | – |
+| `adjust` physical count | ✓ | ✓ | – | – |
+| `manage_items` add/edit/archive, import, photos | ✓ | ✓ | – | – |
+| `manage_products` remove products, upload list, delete orders | ✓ | – | – | – |
+| `reverse` entries | ✓ | – | – | – |
+| `manage_users` | ✓ | – | – | – |
+
+Enforced in the database: `has_access()`, `has_perm(p)`, `_require_perm(p, message)`, and row level
+security on every table. There must always be at least one active admin who can manage users
+(`_guard_last_admin`). Deactivated users can't see anything. The UI hides what you can't do, but
+that is only cosmetic.
+
+## 7. Database reference
+
+Tables: `items`, `movements` (ledger), `products`, `user_access`, `orders`, `order_lines`,
+`sku_matches`. Storage bucket `item-photos` (private, JPEG only, max 200 KB).
+
+Views (all `security_invoker`, so row level security applies): `stock_levels`, `order_line_status`,
+`order_summary`.
+
+Functions the app calls (all `security definer`, `search_path = public`, permission-checked):
+
+| Function | Used for |
+|---|---|
+| `my_access()` | the signed-in user's role and permissions |
+| `create_item`, `import_items` | add items (+ opening stock) one by one or from CSV |
+| `record_movement` | single entry (count adjustment) |
+| `record_batch(type, lines, reason, reference, party, note, order_id)` | inward / ship / scrap, many lines, optional order |
+| `reverse_movement` | admin undo |
+| `add_product`, `remove_product`, `import_products` | product list |
+| `import_orders`, `match_sku`, `set_order_status`, `delete_order` | orders |
+| `set_user_access`, `set_user_active` | team management (plus the `admin-users` edge function) |
+
+Photos: the browser shrinks every photo to max 800 px and about 60 KB (JPEG) before upload
+(`prepareImage` in `js/store.js`); the bucket refuses anything over 200 KB. They are shown through
+short-lived signed links.
+
+### Migrations (what is applied live)
+
+| File | What it did |
+|---|---|
+| (initial) `schema.sql` v1 | items, ledger, stock view |
+| `002_operations_flows` | Partner prizes / Event supplies, kinds, Inward / Packing & shipping / Scrap, admin-only reversal |
+| `003_product_catalogue` | product list (+ `seed_products.sql`), Business cards / Other print |
+| `004_users_and_permissions` | roles + per-person permissions everywhere |
+| `005_item_photos` | `photo_path`, private photo bucket |
+| `006_small_photos` | photo bucket limited to 200 KB JPEG |
+| `007_orders` | orders, order lines, SKU matches, `movements.order_id`, order views and functions |
+
+All are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
+everything), then `seed_products.sql`, then create the first admin (README).
+**Existing database:** run only the migrations it hasn't had, in order.
+
+## 8. Testing
+
+Always test on a local copy before touching the live database.
+
+- `node tests/logic.test.js` — the JavaScript rules, including orders and ShipStation CSV parsing.
+- Database rules on a throwaway local Postgres (16):
+  ```sh
+  psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 62, every one intended
+  ```
+  `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
+  `-- expect error` must fail with a clear message; anything else must succeed.
+- Migration check: restore a copy of the previous state, apply the new migration, and compare it with
+  a fresh `schema.sql` install (columns, functions, views, policies, grants). They should match.
+  (Known harmless difference: on live, the `items` columns are in a different order, so
+  `stock_levels` lists them differently.)
+- `tests/admin-users.test.ts` — the edge function (run with bun / deno).
+- Browser checks were done with Playwright against demo mode (open `index.html` with empty keys) at
+  desktop and phone (390 px) sizes. `tests/fixtures/shipstation_sample.csv` is a sample export for
+  trying the order import.
+
+## 9. Making a change (checklist)
+
+1. Change the rule in `supabase/schema.sql` **and** write `supabase/migrations/NNN_name.sql` for the
+   live database. Mirror it in `js/logic.js` if demo mode needs it.
+2. Add tests to `tests/test.sql` and `tests/logic.test.js`; run both.
+3. Check the screens in demo mode, desktop and phone width.
+4. Apply the migration to Supabase **before** pushing app code that depends on it (otherwise the live
+   site calls functions that don't exist yet).
+5. Make sure `js/config.js` still has the live URL and publishable key, then push to `main`. Vercel
+   deploys in about a minute.
+6. Add a line to `docs/CHANGELOG.md`.
+
+## 10. Known limits and ideas for later
+
+- **1,000-row limit:** Supabase returns at most 1,000 rows per request by default, so History and
+  Orders show the newest 1,000. Fine for now; add paging or date filters when volumes grow.
+- **Backups:** the free plan has no point-in-time restore. Export Inventory and History as CSV
+  regularly, or move to a paid plan.
+- **ShipStation sync:** the safe path is a scheduled Supabase function with a **read-only** API key
+  (stored as a Supabase secret), pulling India orders every 15–30 minutes into the same
+  `import_orders` function. Nothing is ever written back to ShipStation. Needs the ShipStation
+  owner's approval and their rate limits.
+- **Phone app:** the site works on phones. Next easy step is making it installable ("Add to Home
+  screen", a web app manifest). A real APK would wrap the same site (e.g. Capacitor / Trusted Web
+  Activity).
+- Other ideas discussed: low-stock alerts (email / Slack), barcode scanning when packing, event
+  records and pack templates, multiple warehouses.
