@@ -115,9 +115,10 @@
     async getOrder(id) {
       const order = L.orderSummaries(this.state).find((o) => o.id === id);
       if (!order) throw new Error('Order not found.');
-      return { order, lines: L.orderLineStatus(this.state, id), movements: await this.listMovements({ orderId: id }) };
+      return { order, lines: L.orderLineStatus(this.state, id), movements: await this.listMovements({ orderId: id }), address: L.orderAddress(this.state, id) };
     }
     async listOrderLines(ids) { return ids.flatMap((id) => L.orderLineStatus(this.state, id)); }
+    async listOrderAddresses(ids) { return (ids ? ids.map((id) => L.orderAddress(this.state, id)) : (L.ensureOrders(this.state).order_addresses)).filter(Boolean); }
     async importOrders(rows) { const r = L.importOrders(this.state, rows, this.ctx); this._save(); return r; }
     async matchSku(ext, our) { L.matchSku(this.state, ext, our, this.ctx); this._save(); }
     async setOrderStatus(id, status) { const r = L.setOrderStatus(this.state, id, status, this.ctx); this._save(); return r; }
@@ -338,14 +339,22 @@
         .order('order_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(5000));
     }
     async getOrder(id) {
-      const [o, lines, movements] = await Promise.all([
+      const [o, lines, movements, addr] = await Promise.all([
         this.sb.from('order_summary').select('*').eq('id', id).maybeSingle(),
         this.sb.from('order_line_status').select('*').eq('order_id', id).order('line_no'),
         this.listMovements({ orderId: id }),
+        this.sb.from('order_addresses').select('*').eq('order_id', id).maybeSingle(),
       ]);
       const order = check(o);
       if (!order) throw new Error('Order not found.');
-      return { order, lines: check(lines), movements };
+      return { order, lines: check(lines), movements, address: addr.error ? null : addr.data };
+    }
+    // Ship-to details are only readable by people who can pack (others get an empty list).
+    async listOrderAddresses(ids) {
+      let q = this.sb.from('order_addresses').select('order_id, name, city, address1, address2, address3, state, postal_code, phone').limit(5000);
+      if (ids) { if (!ids.length) return []; q = q.in('order_id', ids); }
+      const { data, error } = await q;
+      return error ? [] : data;
     }
     async listOrderLines(ids) {
       if (!ids.length) return [];

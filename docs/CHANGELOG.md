@@ -3,6 +3,11 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-11-20 (later)
+- **Ship-to details on orders** (migration `008_order_addresses`): name, address, city, state, PIN and
+  phone are imported from the ShipStation CSV and shown at the top of each order and on the packing
+  screens, with a *Copy address* button for writing labels. Only people with Packing & shipping can
+  see them. Uploading a file again fills in addresses for orders imported earlier (lines unchanged).
+  Orders list shows the recipient and can be searched by name or city.
 - **Dashboard shows pending orders** instead of recent activity: imported orders not fully packed,
   oldest first, units still to pack, SKUs waiting to be matched, and a *Pack all* button that opens
   the multi-order packing screen. Clicking an order opens it.

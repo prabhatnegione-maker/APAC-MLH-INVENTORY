@@ -104,8 +104,8 @@ assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
     { order_number: 'ss-1002', sku: 'SHIP Sticker', quantity: 5 },
     { order_number: 'ss-1002', sku: 'winner pin', quantity: 1 },
   ], ctx);
-  assert.deepStrictEqual(r1, { added: 2, skipped: 0, lines: 4 });
-  assert.deepStrictEqual(L.importOrders(o, [{ order_number: 'SS-1001', sku: 'X', quantity: 1 }, { order_number: 'SS-1003', sku: 'PZ-KB', quantity: 1 }], ctx), { added: 1, skipped: 1, lines: 1 });
+  assert.deepStrictEqual(r1, { added: 2, skipped: 0, lines: 4, addresses: 0 });
+  assert.deepStrictEqual(L.importOrders(o, [{ order_number: 'SS-1001', sku: 'X', quantity: 1 }, { order_number: 'SS-1003', sku: 'PZ-KB', quantity: 1 }], ctx), { added: 1, skipped: 1, lines: 1, addresses: 0 });
   throws(() => L.importOrders(o, [{ order_number: 'A', sku: 'PZ-KB', quantity: 1 }, { order_number: 'B', sku: 'PZ-KB', quantity: 'two' }], ctx), /Row 2 \(order B\): quantity must be a whole number/);
   throws(() => L.importOrders(o, [{ order_number: 'A', sku: 'PZ-KB', quantity: 0 }], ctx), /more than 0/);
   throws(() => L.importOrders(o, [{ order_number: 'A', sku: '', quantity: 1 }], ctx), /SKU is missing/);
@@ -138,14 +138,30 @@ assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
   assert.strictEqual(rev.order_id, o1.id); assert.strictEqual(sum('SS-1001').progress, 'partly_packed');
   L.deleteOrder(o, o2.id, admin);
   assert.ok(!o.order_lines.some((l) => l.order_id === o2.id));
+  // ship-to details: added on re-import of an existing order, latest export wins, lines untouched
+  const before = o.order_lines.length;
+  const r3 = L.importOrders(o, [
+    { order_number: 'SS-1001', sku: 'PZ-KB', quantity: 9, ship_name: 'Asha  Rao', address1: '12 MG Road', city: 'Bengaluru', postal_code: '560001' },
+    { order_number: 'SS-1001', sku: 'PR-STK', quantity: 1, phone: '+91 98000 00000' },
+  ], ctx);
+  assert.deepStrictEqual(r3, { added: 0, skipped: 1, lines: 0, addresses: 1 });
+  assert.strictEqual(o.order_lines.length, before);
+  const ad = L.orderAddress(o, o1.id);
+  assert.strictEqual(ad.name, 'Asha Rao'); assert.strictEqual(ad.phone, '+91 98000 00000');
+  assert.deepStrictEqual(L.labelLines(ad, sum('SS-1001')), ['Asha Rao', 'HackIndia', '12 MG Road', 'Bengaluru, 560001', 'IN', 'Phone: +91 98000 00000']);
+  L.importOrders(o, [{ order_number: 'SS-1001', sku: 'PZ-KB', quantity: 1, ship_name: 'Asha Rao', address1: 'New address', city: 'Mysuru' }], ctx);
+  assert.strictEqual(L.orderAddress(o, o1.id).address1, 'New address'); assert.strictEqual(L.orderAddress(o, o1.id).phone, null);
+  assert.strictEqual(o.order_addresses.length, 1);
   // reading a ShipStation-style export
-  const table = L.parseCSV('Order - Number,Date - Order Date,Item - SKU,Item - Name,Item - Qty,Ship To - Country,Ship To - Company\n' +
-    '1001,11/18/2026 10:15 AM,PZ-KB,Keyboard,2,IN,HackIndia\n1001,11/18/2026,PR-STK,Sticker,10,IN,HackIndia\n2001,11/19/2026,PZ-KB,Keyboard,1,US,Hack NY\n,,,,,,\n');
+  const table = L.parseCSV('Order - Number,Date - Order Date,Item - SKU,Item - Name,Item - Qty,Ship To - Country,Ship To - Company,Ship To - Name,Ship To - Address 1,Ship To - City,Ship To - State,Ship To - Postal Code,Ship To - Phone\n' +
+    '1001,11/18/2026 10:15 AM,PZ-KB,Keyboard,2,IN,HackIndia,Asha Rao,12 MG Road,Bengaluru,KA,560001,98000\n1001,11/18/2026,PR-STK,Sticker,10,IN,HackIndia,,,,,,\n2001,11/19/2026,PZ-KB,Keyboard,1,US,Hack NY,X,Y,Z,,,\n,,,,,,,,,,,,\n');
   const map = L.guessOrderColumns(table[0]);
-  assert.deepStrictEqual(map, { order_number: 0, sku: 2, quantity: 4, name: 3, order_date: 1, event: 6, country: 5 });
+  assert.deepStrictEqual(map, { order_number: 0, sku: 2, quantity: 4, name: 3, order_date: 1, event: 6, country: 5,
+    ship_name: 7, address1: 8, address2: -1, address3: -1, city: 9, state: 10, postal_code: 11, phone: 12 });
   const read = L.orderRowsFromTable(table, map, { countries: L.INDIA });
   assert.strictEqual(read.rows.length, 2); assert.strictEqual(read.otherCountry, 1);
   assert.strictEqual(read.rows[0].order_date, '2026-11-18'); assert.strictEqual(read.rows[0].event, 'HackIndia');
+  assert.strictEqual(read.rows[0].ship_name, 'Asha Rao'); assert.strictEqual(read.rows[0].postal_code, '560001'); assert.ok(!('city' in read.rows[1]));
   assert.strictEqual(L.parseOrderDate('18/11/2026'), '2026-11-18');
   assert.strictEqual(L.parseOrderDate('2026-11-18T10:00:00Z'), '2026-11-18');
   assert.strictEqual(L.parseOrderDate('soon'), null);

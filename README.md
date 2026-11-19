@@ -18,7 +18,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, **pending orders** (imported but not fully packed, with a *Pack all* button), event supplies currently out at events
 - **Products**: shows products that are set up in inventory. Admins can also switch to **Dormant** (in the product list but never set up). The full list (SKU + name, from the global All_Products list) is what people pick from when adding items or recording inward. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
 - **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
-- **Orders**: orders imported from a **ShipStation** CSV export (India only by default). Each order shows what was asked for vs. what was packed. Tick several orders to **pack** or **delete** them together.
+- **Orders**: orders imported from a **ShipStation** CSV export (India only by default). Each order shows its **ship-to name, address and phone** (with a *Copy address* button for the label) and what was asked for vs. what was packed. Tick several orders to **pack** or **delete** them together. Ship-to details are only visible to people who can pack.
 - **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it. Choose an imported order to fill in what's left to pack and link the stock to that order. Packing several orders shows arrows between them and one combined **pick list**.
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
 - **Scrap**: write off outdated / damaged material, tracked separately from shipments
@@ -147,7 +147,8 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 
 ## Daily use (for the person entering stock)
 
-- **New orders from ShipStation** → in ShipStation export orders as CSV → **Orders** → **Import orders** → choose the file → check the columns (India only is selected) → **Import orders**. Importing the same file again is safe.
+- **New orders from ShipStation** → in ShipStation export orders as CSV → **Orders** → **Import orders** → choose the file → check the columns (India only is selected) → **Import orders**. Importing the same file again is safe: nothing is duplicated, and it fills in ship-to details for orders imported earlier.
+- **Writing the label** → open the order (or look at the top of the packing screen) → **Copy address**, or write it from the *Ship to* box.
 - **SKU shows "Not matched"** → open the order → **Match** → pick our product. It's remembered for every future order.
 - **Packing one order** → open it on **Orders** → **Pack this order** (or **Packing & shipping** → choose the order). What's left to pack is filled in → adjust if needed → **Pack & ship**.
 - **Packing several orders** → **Orders** → tick them → **Pack selected** → pick everything on the pick list → pack each order (**Pack this order & go to next**), using the arrows to move between orders.

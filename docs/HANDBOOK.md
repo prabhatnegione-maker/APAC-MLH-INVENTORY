@@ -32,7 +32,7 @@ rather than on screen by default.
 | Dashboard | Stock totals, low / out of stock, today's totals, categories, **pending orders** (imported orders not yet fully packed, oldest first, with a *Pack all* button), items needing attention, event supplies out at events. No activity feed: that lives on History. |
 | Inventory | Every item with stock on hand. Clicking an item opens its panel: photo, stock, actions, physical count. Its **stock history is hidden behind a Show history button** and only loaded when pressed (latest 50 entries; the History page has everything). |
 | Products | Set-up products; admins can switch to dormant ones. |
-| Orders | Imported ShipStation orders, filters, tick boxes for bulk Pack / Delete, order details. |
+| Orders | Imported ShipStation orders (search by order, event, recipient name or city), tick boxes for bulk Pack / Delete, order details with the **Ship to** block. |
 | Packing & shipping / Inward / Scrap | Multi-item entry forms (Packing can be linked to one or several orders). |
 | History | Every entry ever made, filters, export, admin reversal. |
 | Import items, Team | Day-0 spreadsheet import; users and permissions (admins). |
@@ -114,12 +114,22 @@ never set up are "dormant". Items and products are linked by SKU.
 
 1. Someone exports orders from ShipStation as CSV (one row per item) and uploads it on **Orders**.
 2. The import window guesses the columns (`Order - Number`, `Item - SKU`, `Item - Qty`,
-   `Date - Order Date`, `Ship To - Country`, `Ship To - Company`, and common variants: see
-   `ORDER_FIELDS` in `js/logic.js`). The user can change them. It defaults to **India only**.
-3. Only order number, date, event (ship-to company), country and item lines are stored. No names,
-   phones or addresses.
-4. Re-importing is safe: an order number that already exists is skipped. The whole file is checked
-   first; one bad row means nothing is imported, with a row-numbered error.
+   `Date - Order Date`, `Ship To - Country`, `Ship To - Company`, `Ship To - Name`,
+   `Ship To - Address 1/2/3`, `Ship To - City`, `Ship To - State`, `Ship To - Postal Code`,
+   `Ship To - Phone`, and common variants: see `ORDER_FIELDS` in `js/logic.js`). The user can change
+   them. It defaults to **India only**.
+3. Stored per order: order number, date, event (ship-to company), country and item lines, plus
+   **ship-to details** (name, address lines, city, state, PIN, phone) so the packer can write the
+   package label by hand. Ship-to details live in a separate table, `order_addresses`, that only people
+   with the Packing & shipping permission can read (Viewers never see them). They are deleted with the
+   order. Shown at the top of each order and on the packing screens, with a **Copy address** button.
+   *(Decision 2026-11-20: originally no personal data was kept; the product owner asked for addresses
+   because labels are written manually in the warehouse.)*
+4. Re-importing is safe: an order that already exists is never duplicated and its item lines are never
+   changed, but its **ship-to details are refreshed** from the file (latest export wins) and a missing
+   event / date / country is filled in. So uploading the same file again adds addresses to orders
+   imported before addresses were supported. The whole file is checked first; one bad row means
+   nothing is imported, with a row-numbered error.
 5. Each order line is matched to our product/item **by SKU**. If ShipStation writes a SKU differently,
    someone clicks **Match** once; the match is stored in `sku_matches` and applies to all past and
    future orders.
@@ -163,7 +173,7 @@ that is only cosmetic.
 ## 7. Database reference
 
 Tables: `items`, `movements` (ledger), `products`, `user_access`, `orders`, `order_lines`,
-`sku_matches`. Storage bucket `item-photos` (private, JPEG only, max 200 KB).
+`sku_matches`, `order_addresses` (ship-to details; readable only with the `ship` permission). Storage bucket `item-photos` (private, JPEG only, max 200 KB).
 
 Views (all `security_invoker`, so row level security applies): `stock_levels`, `order_line_status`,
 `order_summary`.
@@ -196,6 +206,7 @@ short-lived signed links.
 | `005_item_photos` | `photo_path`, private photo bucket |
 | `006_small_photos` | photo bucket limited to 200 KB JPEG |
 | `007_orders` | orders, order lines, SKU matches, `movements.order_id`, order views and functions |
+| `008_order_addresses` | ship-to details per order (packers only); re-import fills them in |
 
 All are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
@@ -209,7 +220,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 62, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 63, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.

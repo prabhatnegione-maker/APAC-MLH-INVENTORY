@@ -359,6 +359,14 @@ tbody tr.selected td { background: var(--accent-soft); }
 .hist-toggle { margin-top: 20px; width: 100%; }
 #hist-box { margin-top: 10px; }
 
+.ship-to { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); margin: 0 0 16px; }
+.ship-to-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px dashed var(--border-strong); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.ship-to-head .btn { text-transform: none; letter-spacing: 0; }
+.ship-to-body { padding: 10px 12px; font-size: 14.5px; line-height: 1.45; color: var(--text); user-select: all; }
+.ship-to-body .st-name { font-weight: 650; font-size: 15.5px; }
+.sess-ship { padding: 14px 16px 2px; border-bottom: 1px solid var(--border); }
+#ship-to-box:empty { display: none; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .kpis, .cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

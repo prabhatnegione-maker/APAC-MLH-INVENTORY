@@ -229,3 +229,24 @@ set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
 set request.jwt.claims = '{"email":"gone@example.com"}';
 select count(*) as deactivated_sees_orders from order_summary;                                     -- 0
 reset role;
+
+-- ---------- ship-to details (labels) ----------
+\echo '--- ship-to'
+set role authenticated;
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select import_orders('[
+  {"order_number":"SS-3001","sku":"PZ-KB","quantity":1,"ship_name":"Asha  Rao","address1":"12 MG Road","city":"Bengaluru","state":"KA","postal_code":"560001"},
+  {"order_number":"SS-3001","sku":"PR-STK","quantity":5,"phone":"+91 98000 00000"},
+  {"order_number":"SS-1003","sku":"PZ-KB","quantity":1,"event":"Filled later","ship_name":"Dev Shah","address1":"5 Park St","city":"Kolkata"}
+]') as with_addresses;                                                                           -- 1 added, 1 skipped, 2 addresses
+select o.order_number, a.name, a.address1, a.city, a.state, a.postal_code, a.phone, o.event
+  from order_addresses a join orders o on o.id = a.order_id order by 1;
+select count(*) as ss1003_lines_unchanged from order_lines l join orders o on o.id=l.order_id where o.order_number='SS-1003';  -- still 1
+select import_orders('[{"order_number":"SS-3001","sku":"PZ-KB","quantity":1,"ship_name":"Asha Rao","address1":"New address 7","city":"Mysuru"}]') ->> 'addresses' as refreshed;  -- 1
+select address1, city, state from order_addresses a join orders o on o.id=a.order_id where o.order_number='SS-3001';  -- latest export wins
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+select count(*) as viewer_sees_addresses from order_addresses;                                  -- 0
+insert into order_addresses (order_id, name) select id, 'x' from orders limit 1;               -- expect error: no direct writes
+reset role;

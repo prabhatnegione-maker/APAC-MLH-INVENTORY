@@ -508,6 +508,7 @@
     if (!state.orders) state.orders = [];
     if (!state.order_lines) state.order_lines = [];
     if (!state.sku_matches) state.sku_matches = [];
+    if (!state.order_addresses) state.order_addresses = [];
     if (!state.lineSeq) state.lineSeq = state.order_lines.reduce((m, l) => Math.max(m, l.id), 0);
     return state;
   }
@@ -536,7 +537,9 @@
       if (qty <= 0) fail(`Row ${idx} (order ${num}): quantity must be more than 0.`);
       const date = clean(r.order_date);
       if (date && !validDate(date)) fail(`Row ${idx} (order ${num}): "${date}" is not a valid date.`);
-      return { idx, num, date: date || null, event: orNull(r.event), country: orNull(r.country), sku, name: tidy(r.name) || null, qty };
+      const ship = {};
+      for (const k of SHIP_KEYS) { const v = tidy(r[k]); if (v) ship[k] = v; }
+      return { idx, num, date: date || null, event: orNull(r.event), country: orNull(r.country), sku, name: tidy(r.name) || null, qty, ship };
     });
     const groups = new Map();
     for (const r of src) {
@@ -544,15 +547,28 @@
       groups.get(lc(r.num)).push(r);
     }
     let added = 0, lines = 0;
+    let addresses = 0;
     for (const [key, list] of groups) {
-      if (state.orders.some((o) => lc(o.order_number) === key)) continue;
       const first = (f) => (list.find((r) => r[f]) || {})[f] || null;
       const dates = list.map((r) => r.date).filter(Boolean).sort();
+      // Ship-to details: the latest export wins, for new and existing orders.
+      const ship = {};
+      for (const k of SHIP_KEYS) { const hit = list.find((r) => r.ship[k]); ship[k] = hit ? hit.ship[k] : null; }
+      const existing = state.orders.find((o) => lc(o.order_number) === key);
+      const target = existing || null;
+      if (target) {
+        if (!target.event && first('event')) target.event = first('event');
+        if (!target.order_date && dates[0]) target.order_date = dates[0];
+        if (!target.country && first('country')) target.country = first('country');
+        if (SHIP_KEYS.some((k) => ship[k])) { setAddress(state, target.id, ship); addresses++; }
+        continue;
+      }
       const order = {
         id: ctx.newId(), order_number: list[0].num, order_date: dates[0] || null, event: first('event'), country: first('country'),
         status: 'open', source: 'csv', created_at: ctx.now(), created_by_email: ctx.user, updated_at: null, updated_by_email: null,
       };
       state.orders.push(order); added++;
+      if (SHIP_KEYS.some((k) => ship[k])) { setAddress(state, order.id, ship); addresses++; }
       const bySku = new Map();
       for (const r of list) {
         if (!bySku.has(lc(r.sku))) bySku.set(lc(r.sku), { sku: r.sku, name: null, quantity: 0 });
@@ -565,7 +581,29 @@
         lines++;
       }
     }
-    return { added, skipped: groups.size - added, lines };
+    return { added, skipped: groups.size - added, lines, addresses };
+  }
+
+  // Ship-to fields kept for writing package labels (like the order_addresses table).
+  const SHIP_KEYS = ['ship_name', 'address1', 'address2', 'address3', 'city', 'state', 'postal_code', 'phone'];
+  function setAddress(state, orderId, ship) {
+    state.order_addresses = state.order_addresses.filter((a) => a.order_id !== orderId);
+    state.order_addresses.push({
+      order_id: orderId, name: ship.ship_name || null, address1: ship.address1 || null, address2: ship.address2 || null,
+      address3: ship.address3 || null, city: ship.city || null, state: ship.state || null, postal_code: ship.postal_code || null,
+      phone: ship.phone || null, updated_at: new Date().toISOString(),
+    });
+  }
+  function orderAddress(state, orderId) {
+    ensureOrders(state);
+    return state.order_addresses.find((a) => a.order_id === orderId) || null;
+  }
+  // The address as lines for a package label: name, company/event, street, city line, country, phone.
+  function labelLines(addr, order) {
+    if (!addr) return [];
+    const cityLine = [addr.city, [addr.state, addr.postal_code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    return [addr.name, order && order.event, addr.address1, addr.address2, addr.address3, cityLine,
+      order && order.country, addr.phone ? `Phone: ${addr.phone}` : null].filter(Boolean);
   }
 
   function matchSku(state, externalSku, ourSku, ctx) {
@@ -599,6 +637,7 @@
     if (!state.orders.some((o) => o.id === orderId)) fail('Order not found.');
     state.orders = state.orders.filter((o) => o.id !== orderId);
     state.order_lines = state.order_lines.filter((l) => l.order_id !== orderId);
+    state.order_addresses = state.order_addresses.filter((a) => a.order_id !== orderId);
   }
 
   // Order lines matched to our items / product list, with how much was packed (like the order_line_status view).
@@ -649,6 +688,15 @@
     { key: 'order_date', label: 'Order date', aliases: ['orderdate', 'dateorderdate', 'date', 'orderdatetime', 'createdat', 'created', 'orderedat'] },
     { key: 'event', label: 'Event / ship-to', aliases: ['event', 'eventname', 'hackathon', 'shiptocompany', 'company', 'store', 'storename'] },
     { key: 'country', label: 'Country', aliases: ['country', 'shiptocountry', 'countrycode', 'shiptocountrycode', 'shippingcountry', 'destinationcountry'] },
+    // ship-to details for labels
+    { key: 'ship_name', label: 'Ship-to name', group: 'ship', aliases: ['shiptoname', 'recipientname', 'recipient', 'shipname', 'customername', 'buyername', 'fullname', 'shiptofullname'] },
+    { key: 'address1', label: 'Address line 1', group: 'ship', aliases: ['shiptoaddress1', 'shiptoaddressline1', 'address1', 'addressline1', 'shiptostreet1', 'street1', 'shiptoaddress', 'address', 'street'] },
+    { key: 'address2', label: 'Address line 2', group: 'ship', aliases: ['shiptoaddress2', 'shiptoaddressline2', 'address2', 'addressline2', 'shiptostreet2', 'street2'] },
+    { key: 'address3', label: 'Address line 3', group: 'ship', aliases: ['shiptoaddress3', 'shiptoaddressline3', 'address3', 'addressline3', 'shiptostreet3', 'street3'] },
+    { key: 'city', label: 'City', group: 'ship', aliases: ['shiptocity', 'city', 'town'] },
+    { key: 'state', label: 'State', group: 'ship', aliases: ['shiptostate', 'shiptostateprovince', 'state', 'stateprovince', 'province', 'region', 'shiptoprovince'] },
+    { key: 'postal_code', label: 'PIN / postal code', group: 'ship', aliases: ['shiptopostalcode', 'shiptozip', 'shiptozipcode', 'shiptopincode', 'postalcode', 'zip', 'zipcode', 'postcode', 'pincode'] },
+    { key: 'phone', label: 'Phone', group: 'ship', aliases: ['shiptophone', 'shiptophonenumber', 'phone', 'phonenumber', 'mobile', 'recipientphone', 'contactnumber'] },
   ];
   const compact = (h) => String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -695,10 +743,12 @@
     for (const r of table.slice(1)) {
       if (!ORDER_FIELDS.some((f) => get(r, f.key))) continue;
       if (keep.length && map.country >= 0 && !keep.includes(lc(get(r, 'country')))) { otherCountry++; continue; }
-      rows.push({
+      const row = {
         order_number: get(r, 'order_number'), sku: get(r, 'sku'), quantity: get(r, 'quantity'), name: get(r, 'name'),
         order_date: parseOrderDate(get(r, 'order_date')), event: get(r, 'event'), country: get(r, 'country'),
-      });
+      };
+      for (const k of SHIP_KEYS) { const v = get(r, k); if (v) row[k] = v; }
+      rows.push(row);
     }
     return { rows, otherCountry };
   }
@@ -737,7 +787,8 @@
     importOrders(state, [
       { order_number: 'ORD-10440', order_date: '2026-11-14', event: 'Hack Mumbai', country: 'IN', sku: 'PZ-ESP32', name: 'ESP32 dev kit', quantity: 12 },
       { order_number: 'ORD-10440', sku: 'PZ-IOT-KIT', quantity: 2 },
-      { order_number: 'ORD-10452', order_date: '2026-11-18', event: 'HackIndia Bengaluru', country: 'IN', sku: 'PR-STK-LOGO', name: 'MLH Logo Sticker', quantity: 300 },
+      { order_number: 'ORD-10452', order_date: '2026-11-18', event: 'HackIndia Bengaluru', country: 'IN', sku: 'PR-STK-LOGO', name: 'MLH Logo Sticker', quantity: 300,
+        ship_name: 'Event Organiser', address1: 'Hall 2, Tech Park', address2: 'Outer Ring Road', city: 'Bengaluru', state: 'KA', postal_code: '560103', phone: '+91 90000 00000' },
       { order_number: 'ORD-10452', sku: 'GH-OCTO-STK', name: 'GitHub Octocat Stickers', quantity: 200 },
       { order_number: 'ORD-10452', sku: 'MLH Winner Pin', name: 'MLH Winner Pin', quantity: 10 },
       { order_number: 'ORD-10452', sku: 'EV-TCLOTH', name: 'Table cloth', quantity: 2 },
@@ -761,7 +812,7 @@
     normalizeProduct, findProduct, addProduct, removeProduct, importProducts,
     PERMISSIONS, ROLES, ROLE_PERMS, samePerms,
     ensureOrders, importOrders, matchSku, setOrderStatus, deleteOrder, orderLineStatus, orderSummaries, ORDER_PROGRESS,
-    ORDER_FIELDS, guessOrderColumns, parseOrderDate, orderRowsFromTable, INDIA,
+    ORDER_FIELDS, guessOrderColumns, parseOrderDate, orderRowsFromTable, INDIA, orderAddress, labelLines,
     parseCSV, rowsFromCSV, toCSV, CSV_TEMPLATE, sampleState,
   };
 });
