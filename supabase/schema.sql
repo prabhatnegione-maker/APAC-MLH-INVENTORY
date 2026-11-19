@@ -652,11 +652,11 @@ grant execute on function public.remove_product(uuid) to authenticated;
 grant execute on function public.import_products(jsonb) to authenticated;
 
 -- ---------------------------------------------------------------------
--- Item photos: private storage bucket (images up to 5 MB)
+-- Item photos: private storage bucket (compressed JPEGs, max 200 KB)
 -- Active users can view photos; people who can manage items can add/replace/remove them.
 -- ---------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('item-photos', 'item-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+values ('item-photos', 'item-photos', false, 204800, array['image/jpeg'])
 on conflict (id) do nothing;
 
 create policy "active users can view item photos" on storage.objects for select to authenticated

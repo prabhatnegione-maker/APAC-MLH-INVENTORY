@@ -10,27 +10,48 @@
   const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
   const PHOTO_BUCKET = 'item-photos';
 
-  // Shrink a photo before upload: longest side 1600px, JPEG. Keeps uploads fast and small.
-  function prepareImage(file, maxSide = 1600) {
+  // Photos are only for identifying an item, so they are squeezed hard before upload:
+  // at most 800px on the longest side and about 60 KB. If a photo is still too big,
+  // quality is lowered step by step, then the size is reduced, until it fits.
+  const PHOTO_MAX_SIDE = 800;
+  const PHOTO_TARGET_BYTES = 60 * 1024;
+  const PHOTO_MIN_SIDE = 240;
+  const toJpeg = (c, q) => new Promise((res) => c.toBlob(res, 'image/jpeg', q));
+  function loadImage(file) {
     return new Promise((resolve, reject) => {
-      if (!file || !/^image\/(jpeg|png|webp|gif)$/i.test(file.type)) {
-        reject(new Error('Please choose a JPG, PNG or WebP photo.')); return;
-      }
       const url = URL.createObjectURL(file);
       const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-        const c = document.createElement('canvas');
-        c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that photo.'))), 'image/jpeg', 0.85);
-      };
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that photo. Try a JPG or PNG.')); };
       img.src = url;
     });
+  }
+  async function prepareImage(file, maxSide = PHOTO_MAX_SIDE, target = PHOTO_TARGET_BYTES) {
+    if (!file || !/^image\/(jpeg|png|webp|gif)$/i.test(file.type)) throw new Error('Please choose a JPG, PNG or WebP photo.');
+    if (file.size > 30 * 1024 * 1024) throw new Error('That photo is too large (over 30 MB).');
+    const img = await loadImage(file);
+    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    if (!longest) throw new Error('Could not read that photo.');
+    let side = Math.min(maxSide, longest);
+    let best = null;
+    for (;;) {
+      const scale = side / longest;
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // transparent PNGs get a white background
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      for (const q of [0.72, 0.6, 0.5, 0.4]) {
+        const b = await toJpeg(c, q);
+        if (!b) throw new Error('Could not read that photo.');
+        if (!best || b.size < best.size) best = b;
+        if (b.size <= target) return b;
+      }
+      if (side <= PHOTO_MIN_SIDE) return best; // smallest sensible size; keep the best effort
+      side = Math.max(PHOTO_MIN_SIDE, Math.round(side * 0.75));
+    }
   }
   const blobToDataUrl = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
 
@@ -89,7 +110,7 @@
     async setItemPhoto(itemId, file) {
       const item = this.state.items.find((i) => i.id === itemId); if (!item) throw new Error('Item not found.');
       const before = item.photo_path;
-      item.photo_path = await blobToDataUrl(await prepareImage(file, 900));
+      item.photo_path = await blobToDataUrl(await prepareImage(file));
       try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); }
       catch (e) { item.photo_path = before; throw new Error('This browser has no room for more demo photos.'); }
     }

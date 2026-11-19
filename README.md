@@ -22,7 +22,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate
 - **Import items**: set up day-0 stock from a spreadsheet
 - **Physical count**: open any item → "Correct stock after a physical count"
-- **Photos**: open any item → *Add a photo* (Admins and Managers). Click a photo to see it full size. Photos are stored privately in Supabase and shrunk to 1600px before upload.
+- **Photos**: open any item → *Add a photo* (Admins and Managers). Click a photo to see it full size. Photos are only for identification, so the app compresses them to about 60 KB (max 800px) before upload; the database refuses anything over 200 KB. They are stored privately in Supabase.
 - Any product name (Inventory, Products, History, Dashboard) opens its details.
 
 Works on desktop and phone. No build step: plain HTML, CSS and JavaScript.
