@@ -21,6 +21,22 @@ What it deliberately does **not** do (decided by the product owner):
 - **No direct ShipStation API connection** (yet). Orders come in by CSV export so nothing in this app
   can affect ShipStation. A read-only sync can be added later (see section 10).
 
+UI principles from the product owner: **lean and uncluttered**. Show what needs action up front
+(pending orders, low stock); keep detail (stock history, entry-by-entry activity) one click away
+rather than on screen by default.
+
+### Screens at a glance
+
+| Screen | What it shows |
+|---|---|
+| Dashboard | Stock totals, low / out of stock, today's totals, categories, **pending orders** (imported orders not yet fully packed, oldest first, with a *Pack all* button), items needing attention, event supplies out at events. No activity feed: that lives on History. |
+| Inventory | Every item with stock on hand. Clicking an item opens its panel: photo, stock, actions, physical count. Its **stock history is hidden behind a Show history button** and only loaded when pressed (latest 50 entries; the History page has everything). |
+| Products | Set-up products; admins can switch to dormant ones. |
+| Orders | Imported ShipStation orders, filters, tick boxes for bulk Pack / Delete, order details. |
+| Packing & shipping / Inward / Scrap | Multi-item entry forms (Packing can be linked to one or several orders). |
+| History | Every entry ever made, filters, export, admin reversal. |
+| Import items, Team | Day-0 spreadsheet import; users and permissions (admins). |
+
 ## 2. The live system
 
 | Piece | Where | Notes |
@@ -216,7 +232,9 @@ Always test on a local copy before touching the live database.
    site calls functions that don't exist yet).
 5. Make sure `js/config.js` still has the live URL and publishable key, then push to `main`. Vercel
    deploys in about a minute.
-6. Add a line to `docs/CHANGELOG.md`.
+6. **Update the docs in the same change**: this handbook (anything about how things work or why),
+   `docs/CHANGELOG.md` (one line per change, dated) and the README if daily use changes. The product
+   owner asked that documentation always moves together with the code.
 
 ## 10. Known limits and ideas for later
 

@@ -2,6 +2,13 @@
 
 Newest first. Database changes list the migration that applies them to the live project.
 
+## 2026-11-20 (later)
+- **Dashboard shows pending orders** instead of recent activity: imported orders not fully packed,
+  oldest first, units still to pack, SKUs waiting to be matched, and a *Pack all* button that opens
+  the multi-order packing screen. Clicking an order opens it.
+- **Item history is hidden by default:** the item panel has a *Show history* button; entries load only
+  when pressed. The full activity log stays on the History page.
+
 ## 2026-11-20
 - **Bulk actions on Orders:** tick several orders (or select all) to **Pack selected** or **Delete**.
 - **Packing several orders:** arrows and numbered dots to move between orders, a combined pick list

@@ -260,8 +260,8 @@
 
   // ------------------------------------------------------------ Dashboard
   async function viewDashboard(view, params, isStale) {
-    const [stock, recent, today] = await Promise.all([
-      store.listStock(), store.listMovements({ limit: 8 }), store.listMovements({ from: startOfToday() }),
+    const [stock, today, allOrders] = await Promise.all([
+      store.listStock(), store.listMovements({ from: startOfToday() }), store.listOrders(),
     ]);
     if (isStale()) return;
     const active = stock.filter((i) => i.is_active);
@@ -273,6 +273,23 @@
     const attention = active.filter((i) => i.status !== 'ok')
       .sort((a, b) => (a.status === b.status ? a.on_hand - b.on_hand : a.status === 'out' ? -1 : 1));
     const atEvents = active.filter((i) => i.out_at_events > 0);
+    // Imported orders still waiting to be packed, oldest first (they've waited longest).
+    const pending = allOrders.filter((o) => o.progress === 'open' || o.progress === 'partly_packed')
+      .sort((a, b) => String(a.order_date || a.created_at).localeCompare(String(b.order_date || b.created_at)));
+    const pendingUnits = pending.reduce((s, o) => s + Math.max(0, o.requested - o.shipped), 0);
+    const pendingCard = `
+        <div class="card">
+          <div class="card-head"><h2>Pending orders${pending.length ? ` <span class="badge low" style="margin-left:6px">${fmtN(pending.length)}</span>` : ''}</h2><a href="#/orders">View all</a></div>
+          ${pending.length ? `<div class="pending-sum"><span>${fmtN(pendingUnits)} units still to pack${pending.some((o) => o.unmatched_lines) ? ` · <span class="bad">${fmtN(pending.filter((o) => o.unmatched_lines).length)} with SKUs to match</span>` : ''}</span>
+            ${can('ship') ? `<a class="btn sm primary" href="#/ship?orders=${pending.slice(0, 50).map((o) => o.id).join(',')}">${ICON.ship}Pack ${pending.length > 50 ? 'oldest 50' : pending.length === 1 ? 'it' : 'all'}</a>` : ''}</div>
+            <ul class="list">${pending.slice(0, 7).map((o) => `
+            <li class="clickable" data-order-row="${esc(o.id)}">
+              <div class="grow"><div class="title"><span class="mono">${esc(o.order_number)}</span>${o.event ? ' · ' + esc(o.event) : ''}</div>
+                <div class="sub">${o.order_date ? fmtDay(o.order_date) + ' · ' : ''}${fmtN(o.line_count)} item${o.line_count === 1 ? '' : 's'}${o.unmatched_lines ? ` · <span class="bad">${fmtN(o.unmatched_lines)} to match</span>` : ''}</div></div>
+              <div class="num">${fmtN(o.requested - o.shipped)} <span class="sub">to pack</span></div>${progressBadge(o)}
+            </li>`).join('')}</ul>`
+            : `<div class="empty"><strong>Nothing waiting</strong>${allOrders.length ? 'Every imported order is packed or cancelled.' : 'Import orders from ShipStation on the Orders page.'}</div>`}
+        </div>`;
 
     const actions = (can('inward') ? `<a class="btn" href="#/inward">${ICON.inward}Inward</a>` : '') + (can('ship') ? `<a class="btn primary" href="#/ship">${ICON.ship}Pack & ship</a>` : '');
 
@@ -320,6 +337,7 @@
           </a>`).join('')}
       </div>
       <div class="grid two">
+        ${pendingCard}
         <div class="card">
           <div class="card-head"><h2>Needs attention</h2><a href="#/inventory?status=attention">View all</a></div>
           ${attention.length ? `<ul class="list">${attention.slice(0, 7).map((i) => `
@@ -335,17 +353,9 @@
               <div class="num">${fmtN(i.out_at_events)} <span class="sub">${esc(i.unit)} out</span></div>
             </li>`).join('')}</ul>` : ''}
         </div>
-        <div class="card">
-          <div class="card-head"><h2>Recent activity</h2><a href="#/history">View all</a></div>
-          ${recent.length ? `<ul class="list">${recent.map((m) => `
-            <li class="clickable" data-item="${esc(m.item_id)}">
-              <div class="grow"><div class="title">${esc(m.item ? m.item.name : 'Unknown item')}</div>
-              <div class="sub">${esc(typeLabel(m.type))}${m.reference ? ' · ' + esc(m.reference) : ''}${m.party ? ' · ' + esc(m.party) : ''}${m.reason && !['reversal', 'ship'].includes(m.type) ? ' · ' + esc(m.reason) : ''} · ${fmtRel(m.created_at)}</div></div>
-              <div class="num">${signed(m.qty_change)}</div>
-            </li>`).join('')}</ul>` : '<div class="empty">No activity yet.</div>'}
-        </div>
       </div>`;
     $$('[data-item]', view).forEach((li) => (li.onclick = () => openItem(li.dataset.item)));
+    $$('[data-order-row]', view).forEach((li) => (li.onclick = () => openOrder(li.dataset.orderRow)));
   }
 
   // ------------------------------------------------------------ Inventory
@@ -701,7 +711,7 @@
   // ------------------------------------------------------------ Item drawer
   let closeDrawer = null;
   async function openItem(id) {
-    const [stock, moves] = await Promise.all([store.listStock(), store.listMovements({ itemId: id, limit: 50 })]);
+    const stock = await store.listStock();
     const i = stock.find((x) => x.id === id);
     if (!i) return toast('Item not found', 'error');
     const photo = i.photo_path ? (await store.photoUrls([i.photo_path]))[i.photo_path] : null;
@@ -746,12 +756,8 @@
           <button class="btn" type="submit">Save count</button>
           <div class="hint" style="width:100%;font-size:12px;color:var(--text-3)">Enter what you actually counted on the shelf. The difference is recorded as an adjustment.</div>
         </form>` : ''}
-        <div class="section-title">History</div>
-        ${moves.length ? `<div class="card"><ul class="list">${moves.map((m) => `
-          <li><div class="grow"><div class="title" style="font-weight:500">${esc(typeLabel(m.type))}${m.reference ? ` · ${m.order_id ? orderLink(m.order_id, m.reference) : `<span class="mono">${esc(m.reference)}</span>`}` : ''}${m.party ? ' · ' + esc(m.party) : ''}</div>
-            <div class="sub">${fmtDate(m.created_at)}${m.reason && m.type !== 'ship' ? ' · ' + esc(m.reason) : ''}${m.note ? ' · ' + esc(m.note) : ''}${m.created_by_email ? ' · ' + esc(who(m.created_by_email)) : ''}</div></div>
-            <div class="num">${signed(m.qty_change)}<div class="sub" style="font-weight:400">bal ${fmtN(m.balance_after)}</div></div></li>`).join('')}</ul></div>`
-          : '<div class="empty card">No entries yet. Use Inward to add the first stock.</div>'}
+        <button type="button" class="btn hist-toggle" id="hist-toggle">${ICON.history}Show history</button>
+        <div id="hist-box" hidden></div>
       </div>`;
     document.body.append(ov, d);
     const close = () => { ov.remove(); d.remove(); openLayers = openLayers.filter((f) => f !== close); closeDrawer = null; };
@@ -760,6 +766,24 @@
     ov.onclick = close;
     $('[data-close]', d).onclick = close;
     $$('a.btn', d).forEach((a) => a.addEventListener('click', close));
+
+    // Stock history is only loaded when someone asks for it.
+    const histBtn = $('#hist-toggle', d), histBox = $('#hist-box', d);
+    histBtn.onclick = async () => {
+      if (!histBox.hidden) { histBox.hidden = true; histBtn.innerHTML = `${ICON.history}Show history`; return; }
+      histBtn.disabled = true;
+      let moves;
+      try { moves = await store.listMovements({ itemId: i.id, limit: 50 }); } catch (e) { histBtn.disabled = false; return toast(e.message, 'error'); }
+      histBtn.disabled = false;
+      histBox.innerHTML = moves.length ? `<div class="card"><ul class="list">${moves.map((m) => `
+          <li><div class="grow"><div class="title" style="font-weight:500">${esc(typeLabel(m.type))}${m.reference ? ` · ${m.order_id ? orderLink(m.order_id, m.reference) : `<span class="mono">${esc(m.reference)}</span>`}` : ''}${m.party ? ' · ' + esc(m.party) : ''}</div>
+            <div class="sub">${fmtDate(m.created_at)}${m.reason && m.type !== 'ship' ? ' · ' + esc(m.reason) : ''}${m.note ? ' · ' + esc(m.note) : ''}${m.created_by_email ? ' · ' + esc(who(m.created_by_email)) : ''}</div></div>
+            <div class="num">${signed(m.qty_change)}<div class="sub" style="font-weight:400">bal ${fmtN(m.balance_after)}</div></div></li>`).join('')}</ul></div>
+          ${moves.length === 50 ? '<div class="sub" style="margin-top:8px;color:var(--text-3);font-size:12px">Showing the latest 50 entries. The History page has everything.</div>' : ''}`
+        : '<div class="empty card">No entries yet. Use Inward to add the first stock.</div>';
+      histBox.hidden = false;
+      histBtn.innerHTML = `${ICON.history}Hide history`;
+    };
 
     const img = $('.item-photo', d);
     if (img) img.onclick = () => openLightbox(photo, i.name);

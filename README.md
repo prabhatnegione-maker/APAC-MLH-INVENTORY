@@ -15,7 +15,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 | Event supplies | Table cloths, Banners, Standees, Hardware lab (things that come back after events) |
 
 **Screens**
-- **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, event supplies currently out at events
+- **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, **pending orders** (imported but not fully packed, with a *Pack all* button), event supplies currently out at events
 - **Products**: shows products that are set up in inventory. Admins can also switch to **Dormant** (in the product list but never set up). The full list (SKU + name, from the global All_Products list) is what people pick from when adding items or recording inward. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
 - **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
 - **Orders**: orders imported from a **ShipStation** CSV export (India only by default). Each order shows what was asked for vs. what was packed. Tick several orders to **pack** or **delete** them together.
@@ -26,6 +26,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate
 - **Import items**: set up day-0 stock from a spreadsheet
 - **Physical count**: open any item → "Correct stock after a physical count"
+- **Item history**: open any item → **Show history** (hidden until you ask for it). Everything is also on the **History** page.
 - **Photos**: open any item → *Add a photo* (Admins and Managers). Click a photo to see it full size. Photos are only for identification, so the app compresses them to about 60 KB (max 800px) before upload; the database refuses anything over 200 KB. They are stored privately in Supabase.
 - Any product name (Inventory, Products, History, Dashboard) opens its details, and any linked order number opens the order.
 
