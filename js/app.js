@@ -50,6 +50,7 @@
     plus: P('<path d="M12 5v14M5 12h14"/>'),
     x: P('<path d="M6 6l12 12M18 6L6 18"/>'),
     logout: P('<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H3"/>'),
+    tag: P('<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
     ship: P('<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'),
     inward: P('<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M3 14v5a2 2 0 002 2h14a2 2 0 002-2v-5"/>'),
     scrap: P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
@@ -88,7 +89,7 @@
   function closeTop() { const l = openLayers.pop(); if (l) l(); }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openLayers.length) closeTop(); });
 
-  function openModal({ title, body, submitLabel = 'Save', submitClass = 'primary', onSubmit, onMount }) {
+  function openModal({ title, body, submitLabel = 'Save', submitClass = 'primary', onSubmit, onMount, onCancel }) {
     const ov = document.createElement('div'); ov.className = 'overlay';
     const m = document.createElement('form'); m.className = 'modal'; m.noValidate = true; m.autocomplete = 'off';
     m.innerHTML = `
@@ -96,7 +97,11 @@
       <div class="modal-body"><div class="form-error"></div>${body}</div>
       <div class="modal-foot"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn ${submitClass}">${esc(submitLabel)}</button></div>`;
     document.body.append(ov, m);
-    const close = () => { ov.remove(); m.remove(); openLayers = openLayers.filter((f) => f !== close); };
+    let submitted = false;
+    const close = () => {
+      ov.remove(); m.remove(); openLayers = openLayers.filter((f) => f !== close);
+      if (!submitted && onCancel) onCancel();
+    };
     openLayers.push(close);
     ov.onclick = close;
     $$('[data-close]', m).forEach((b) => (b.onclick = close));
@@ -105,12 +110,12 @@
       const btn = $('button[type=submit]', m);
       const err = $('.form-error', m);
       err.textContent = ''; btn.disabled = true;
-      try { await onSubmit(new FormData(m), m); close(); }
+      try { await onSubmit(new FormData(m), m); submitted = true; close(); }
       catch (ex) { err.textContent = ex.message; }
       finally { btn.disabled = false; }
     };
     if (onMount) onMount(m);
-    const first = $('input:not([type=hidden]), select, textarea', m);
+    const first = $('input:not([type=hidden]):not([readonly]), select, textarea', m);
     if (first) first.focus();
     return { close, el: m };
   }
@@ -125,6 +130,7 @@
   const NAV = [
     { path: 'dashboard', label: 'Dashboard', icon: 'grid' },
     { path: 'inventory', label: 'Inventory', icon: 'box' },
+    { path: 'products', label: 'Products', icon: 'tag' },
     'sep',
     { path: 'ship', label: 'Packing & shipping', icon: 'ship' },
     { path: 'inward', label: 'Inward', icon: 'inward' },
@@ -136,6 +142,7 @@
   const ROUTES = {
     dashboard: viewDashboard,
     inventory: viewInventory,
+    products: viewProducts,
     ship: (v, p, s) => viewBatch(v, p, s, 'ship'),
     inward: (v, p, s) => viewBatch(v, p, s, 'inward'),
     scrap: (v, p, s) => viewBatch(v, p, s, 'scrap'),
@@ -402,20 +409,23 @@
       <datalist id="kinds-${category}">${list.map((k) => `<option value="${esc(k)}">`).join('')}</datalist>`;
   }
 
-  function itemFields(i, isNew) {
+  // opts.locked: SKU + name come from the product list and can't be edited here.
+  // opts.noOpening: hide opening stock (used when setting up a product during Inward).
+  function itemFields(i, isNew, opts = {}) {
     i = i || {};
     const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
+    const lock = opts.locked ? 'readonly tabindex="-1" style="background:var(--surface-2)"' : '';
     return `
       <div class="field-row">
         <div class="field"><label>Item code (SKU) ${isNew ? '<span class="req">*</span>' : ''}</label>
-          <input class="input mono" name="sku" value="${esc(i.sku)}" ${isNew ? '' : 'disabled'} placeholder="e.g. PR-STK-LOGO">
-          ${isNew ? '<span class="hint">A short unique code. Cannot be changed later.</span>' : ''}</div>
+          <input class="input mono" name="sku" value="${esc(i.sku)}" ${isNew ? lock : 'disabled'} placeholder="e.g. PR-STK-LOGO">
+          ${isNew && !opts.locked ? '<span class="hint">A unique code. Cannot be changed later.</span>' : ''}</div>
         <div class="field"><label>Category <span class="req">*</span></label>
           <select class="select" name="category">${!i.category ? '<option value="">Choose…</option>' : ''}${Object.entries(L.CATEGORIES).map(([k, v]) => opt(k, v, i.category === k)).join('')}</select></div>
       </div>
       <div class="field-row">
         <div class="field" id="kind-field">${kindField(i.category, i.kind)}</div>
-        <div class="field"><label>Item name <span class="req">*</span></label><input class="input" name="name" value="${esc(i.name)}" placeholder="e.g. MLH logo sticker"></div>
+        <div class="field"><label>Item name <span class="req">*</span></label><input class="input" name="name" value="${esc(i.name)}" ${isNew ? lock : ''} placeholder="e.g. MLH logo sticker"></div>
       </div>
       <div class="field-row">
         <div class="field"><label>Model / size</label><input class="input" name="model_number" value="${esc(i.model_number)}" placeholder="Optional"></div>
@@ -423,7 +433,7 @@
           <datalist id="units">${L.UNITS.map((u) => `<option value="${u}">`).join('')}</datalist></div>
       </div>
       <div class="field-row">
-        ${isNew ? `<div class="field"><label>Opening stock (day 0)</label><input class="input" name="opening_qty" type="number" min="0" step="1" inputmode="numeric" placeholder="0"><span class="hint">How many you have right now.</span></div>` : ''}
+        ${isNew && !opts.noOpening ? `<div class="field"><label>Opening stock (day 0)</label><input class="input" name="opening_qty" type="number" min="0" step="1" inputmode="numeric" placeholder="0"><span class="hint">How many you have right now.</span></div>` : ''}
         <div class="field"><label>Reorder level</label><input class="input" name="reorder_level" type="number" min="0" step="1" inputmode="numeric" value="${esc(i.reorder_level != null ? i.reorder_level : '')}" placeholder="0"><span class="hint">Flag as low stock at or below this.</span></div>
       </div>
       <div class="field" style="margin-bottom:0"><label>Notes</label><input class="input" name="notes" value="${esc(i.notes)}" placeholder="Optional"></div>`;
@@ -438,16 +448,143 @@
     });
   }
 
-  function openItemForm(category) {
-    openModal({
-      title: 'Add item', body: itemFields(category ? { category } : null, true), submitLabel: 'Add item',
-      onMount: wireKind,
+  // Products from the list that aren't in inventory yet.
+  async function productsNotSetUp() {
+    const [products, stock] = await Promise.all([store.listProducts(), store.listStock()]);
+    const have = new Set(stock.map((i) => i.sku.toLowerCase()));
+    return products.filter((p) => !have.has(p.sku.toLowerCase()));
+  }
+
+  // Add an item to inventory. Starts from the product list; the category (and kind) must be chosen
+  // before anything is saved. Resolves with the created item, or null if cancelled.
+  // product: a product from the list to set up directly. opts.noOpening: hide opening stock.
+  function openItemForm(category, product, opts = {}) {
+    return new Promise(async (resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      const choices = product ? [] : await productsNotSetUp();
+      const fixed = !!product;
+      openModal({
+        title: product ? 'Set up product' : 'Add item',
+        submitLabel: product && opts.noOpening ? 'Set up & continue' : 'Add item',
+        body: (product
+          ? `<p class="setup-note">Choose a <b>category</b> and <b>kind</b> for <b>${esc(product.name)}</b> before adding stock. You only do this once per product.</p>`
+          : `<div class="field"><label>Product <span class="req">*</span></label><div id="prod-pick"></div>
+               <span class="hint">Search the product list (${fmtN(choices.length)} not yet in inventory). Not there? <button type="button" class="btn link" id="new-prod">Add a new product</button></span></div>`)
+          + `<div id="item-rest" ${product ? '' : 'hidden'}>${itemFields({ ...(product ? { sku: product.sku, name: product.name } : {}), category }, true, { locked: fixed, noOpening: opts.noOpening })}</div>`,
+        onCancel: () => finish(null),
+        onMount: (form) => {
+          wireKind(form);
+          if (product) { const c = $('select[name=category]', form); if (c) c.focus(); return; }
+          const rest = $('#item-rest', form);
+          const setLocked = (on) => ['sku', 'name'].forEach((n) => {
+            const el = $(`input[name=${n}]`, form);
+            el.readOnly = on; el.tabIndex = on ? -1 : 0; el.style.background = on ? 'var(--surface-2)' : '';
+          });
+          mountPicker($('#prod-pick', form), () => choices.map((p) => ({ ...p, kind: 'Product list', on_hand: '', unit: '', _product: p })), null, (p) => {
+            if (!p) { rest.hidden = true; return; }
+            $('input[name=sku]', form).value = p.sku; $('input[name=name]', form).value = p.name;
+            setLocked(true); rest.hidden = false; $('select[name=category]', form).focus();
+          });
+          $('#new-prod', form).onclick = () => {
+            $('#prod-pick', form).closest('.field').hidden = true;
+            ['sku', 'name'].forEach((n) => { $(`input[name=${n}]`, form).value = ''; });
+            setLocked(false); rest.hidden = false; $('input[name=sku]', form).focus();
+          };
+        },
+        onSubmit: async (fd) => {
+          if (!product && $('#item-rest').hidden) throw new Error('Choose a product from the list first.');
+          const item = await store.createItem(Object.fromEntries(fd));
+          toast(product && opts.noOpening ? `${item.name} is set up` : `Added ${item.name}`);
+          finish(item);
+          if (!opts.noOpening) refresh();
+        },
+      });
+    });
+  }
+
+  // ------------------------------------------------------------ Products (the product list)
+  async function viewProducts(view, params, isStale) {
+    const [products, stock] = await Promise.all([store.listProducts(), store.listStock()]);
+    if (isStale()) return;
+    const admin = !!store.isAdmin;
+    const bySku = new Map(stock.map((i) => [i.sku.toLowerCase(), i]));
+    const f = { q: '', show: params.get('show') || '' };
+    view.innerHTML = pageHead('Products', 'The master list of products. Set one up (choose its category) the first time you add stock for it.',
+      `${admin ? `<button class="btn" id="upload">${ICON.upload}Upload list</button>` : ''}<button class="btn primary" id="add-prod">${ICON.plus}Add product</button>`) + `
+      <div class="card">
+        <div class="toolbar">
+          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search product name or SKU…"></div>
+          <div class="seg" id="show"><button data-v="">All</button><button data-v="new">Not set up</button><button data-v="in">In inventory</button></div>
+          <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Product</th><th>Status</th><th>Added</th><th></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+      </div>`;
+    const draw = () => {
+      $$('#show button').forEach((b) => b.classList.toggle('on', b.dataset.v === f.show));
+      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = products.filter((p) => {
+        const inv = bySku.get(p.sku.toLowerCase());
+        if (f.show === 'new' && inv) return false;
+        if (f.show === 'in' && !inv) return false;
+        const hay = (p.name + ' ' + p.sku).toLowerCase();
+        return terms.every((t) => hay.includes(t));
+      });
+      $('#count').textContent = `${fmtN(rows.length)} product${rows.length === 1 ? '' : 's'}`;
+      $('#rows').innerHTML = rows.length ? rows.slice(0, 500).map((p) => {
+        const inv = bySku.get(p.sku.toLowerCase());
+        return `<tr>
+          <td class="wrap"><div class="main-line">${esc(p.name)}</div>${p.name !== p.sku ? `<div class="sub-line mono">${esc(p.sku)}</div>` : ''}</td>
+          <td>${inv ? `<a href="#" data-open="${esc(inv.id)}"><span class="badge ok">In inventory</span></a> <span class="sub-line">${esc(catLabel(inv.category))} · ${fmtN(inv.on_hand)} ${esc(inv.unit)}</span>` : '<span class="badge plain">Not set up</span>'}</td>
+          <td style="color:var(--text-3)">${p.source === 'csv' ? 'Product list' : esc(who(p.created_by_email) || 'Added by hand')}</td>
+          <td style="text-align:right"><div class="row-actions" style="justify-content:flex-end">
+            ${inv ? '' : `<button class="btn sm" data-setup="${esc(p.id)}">Set up</button>`}
+            ${admin ? `<button class="btn sm danger" data-del="${esc(p.id)}">Remove</button>` : ''}
+          </div></td></tr>`;
+      }).join('') + (rows.length > 500 ? `<tr><td colspan="4"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>` : '')
+        : '<tr><td colspan="4"><div class="empty"><strong>No products found</strong>Try a different search.</div></td></tr>';
+      $$('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openItem(a.dataset.open); }));
+      $$('[data-setup]').forEach((b) => (b.onclick = async () => {
+        const p = products.find((x) => x.id === b.dataset.setup);
+        const item = await openItemForm('', p);
+        if (item) openItem(item.id);
+      }));
+      $$('[data-del]').forEach((b) => (b.onclick = () => {
+        const p = products.find((x) => x.id === b.dataset.del);
+        const inv = bySku.get(p.sku.toLowerCase());
+        confirmModal(`Remove ${p.name}?`, inv
+          ? 'It is removed from the product list only. The item stays in inventory with its stock and history.'
+          : 'It will no longer appear when people add items. You can add it back any time.', 'Remove', 'out-btn',
+        async () => { await store.removeProduct(p.id); toast('Product removed'); refresh(); });
+      }));
+    };
+    $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
+    $$('#show button').forEach((b) => (b.onclick = () => { f.show = b.dataset.v; draw(); }));
+    $('#add-prod').onclick = () => openModal({
+      title: 'Add product', submitLabel: 'Add product',
+      body: `<div class="field"><label>Product SKU <span class="req">*</span></label><input class="input mono" name="sku" placeholder="Use the same SKU as the global product list"></div>
+        <div class="field" style="margin-bottom:0"><label>Product name</label><input class="input" name="name" placeholder="Defaults to the SKU"></div>`,
+      onSubmit: async (fd) => { const p = await store.addProduct({ sku: fd.get('sku'), name: fd.get('name') }); toast(`Added ${p.name} to the product list`); refresh(); },
+    });
+    const up = $('#upload');
+    if (up) up.onclick = () => openModal({
+      title: 'Upload product list', submitLabel: 'Add new products',
+      body: `<p class="setup-note">Upload a CSV with <b>Product SKU</b> and <b>Product Name</b> columns (other columns are ignored). New SKUs are added; existing ones are skipped. Nothing is deleted.</p>
+        <input type="file" name="file" accept=".csv,text/csv" class="input" style="padding:7px;width:100%">`,
       onSubmit: async (fd) => {
-        const item = await store.createItem(Object.fromEntries(fd));
-        toast(`Added ${item.name}`);
+        const file = fd.get('file');
+        if (!file || !file.size) throw new Error('Choose a CSV file.');
+        const { rows } = L.rowsFromCSV(await file.text());
+        if (!rows.length || !('sku' in rows[0])) throw new Error('No "Product SKU" (or "sku") column found.');
+        const n = await store.importProducts(rows);
+        toast(`Added ${fmtN(n)} new product${n === 1 ? '' : 's'} (${fmtN(rows.length - n)} already listed or blank)`);
         refresh();
       },
     });
+    draw();
   }
 
   // ------------------------------------------------------------ Item drawer
@@ -535,7 +672,7 @@
     function render() {
       if (selected) {
         host.innerHTML = `<div class="picked"><div style="min-width:0"><div class="title">${esc(selected.name)}</div>
-          <div class="sub"><span class="mono">${esc(selected.sku)}</span> · ${esc(selected.kind)}${selected.model_number ? ' · ' + esc(selected.model_number) : ''}</div></div>
+          <div class="sub">${selected._product ? 'From the product list' : `<span class="mono">${esc(selected.sku)}</span> · ${esc(selected.kind)}${selected.model_number ? ' · ' + esc(selected.model_number) : ''}`}</div></div>
           <button type="button" class="btn sm">Change</button></div>`;
         $('button', host).onclick = () => { selected = null; onChange(null); render(); $('input', host).focus(); };
         return;
@@ -548,8 +685,8 @@
         matches = getItems().filter((i) => terms.every((t) => hay(i).includes(t))).slice(0, 50);
         hl = Math.min(hl, Math.max(matches.length - 1, 0));
         list.innerHTML = matches.length ? matches.map((i, n) => `
-          <li data-n="${n}" class="${n === hl ? 'hl' : ''}"><div><div>${esc(i.name)}</div><div class="sub"><span class="mono">${esc(i.sku)}</span> · ${esc(i.kind)}</div></div>
-          <div class="stock">${fmtN(i.on_hand)} <span class="sub">${esc(i.unit)}</span></div></li>`).join('')
+          <li data-n="${n}" class="${n === hl ? 'hl' : ''}"><div><div>${esc(i.name)}</div><div class="sub">${i._product ? (i.name !== i.sku ? `<span class="mono">${esc(i.sku)}</span>` : 'From the product list') : `<span class="mono">${esc(i.sku)}</span> · ${esc(i.kind)}`}</div></div>
+          <div class="stock">${i._product ? '<span class="badge plain" style="font-weight:500">Not set up</span>' : `${fmtN(i.on_hand)} <span class="sub">${esc(i.unit)}</span>`}</div></li>`).join('')
           : '<li class="none">No matching items</li>';
         list.hidden = false;
         $$('li[data-n]', list).forEach((li) => li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(matches[+li.dataset.n]); }));
@@ -586,9 +723,13 @@
   const REF_LABEL = { 'Purchase order': 'PO number', 'Return order': 'Return order number', 'Event return': 'Order / event reference', Other: 'Reference' };
 
   async function viewBatch(view, params, isStale, type) {
-    const [stock, recent] = await Promise.all([store.listStock(), store.listMovements({ type, limit: 200 })]);
+    const [stock, recent, products] = await Promise.all([
+      store.listStock(), store.listMovements({ type, limit: 200 }), type === 'inward' ? store.listProducts() : Promise.resolve([]),
+    ]);
     if (isStale()) return;
     const cfg = FLOW[type];
+    const haveSku = new Set(stock.map((i) => i.sku.toLowerCase()));
+    let notSetUp = products.filter((p) => !haveSku.has(p.sku.toLowerCase()));
     const active = stock.filter((i) => i.is_active);
     const byId = new Map(active.map((i) => [i.id, i]));
     let lineSeq = 0;
@@ -669,7 +810,25 @@
       linesEl.appendChild(row);
       const info = $('.line-info', row), qty = $('.line-qty', row);
       const refresh = () => { info.innerHTML = lineInfo(l); updateTotal(); };
-      mountPicker($('.line-item', row), () => active.filter((i) => allowed(i) && (i === l.item || !lines.some((o) => o.item === i))), l.item, (i) => {
+      const candidates = () => active.filter((i) => allowed(i) && (i === l.item || !lines.some((o) => o.item === i)))
+        .concat(type === 'inward' && !eventReturn()
+          ? notSetUp.map((p) => ({ id: 'product:' + p.id, name: p.name, sku: p.sku, kind: '', on_hand: 0, unit: '', _product: p }))
+          : []);
+      mountPicker($('.line-item', row), candidates, l.item, async (i) => {
+        if (i && i._product) {
+          // First stock for this product: it must get a category and kind before anything is saved.
+          l.item = null;
+          const created = await openItemForm('', i._product, { noOpening: true });
+          if (created) {
+            const item = { ...created, on_hand: 0, out_at_events: 0 };
+            active.push(item); byId.set(item.id, item);
+            notSetUp = notSetUp.filter((p) => p.id !== i._product.id);
+            l.item = item;
+          }
+          linesEl.innerHTML = ''; lines.forEach(renderLine);
+          const q = $(`.line[data-key="${l.key}"] .line-qty`, linesEl); if (q && l.item) q.focus();
+          return;
+        }
         l.item = i; refresh(); if (i) qty.focus();
       });
       qty.value = l.qty || '';

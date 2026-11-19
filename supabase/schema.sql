@@ -38,7 +38,7 @@ create table public.items (
   created_at    timestamptz not null default now(),
   created_by    uuid default auth.uid(),
   constraint items_category_check check (category in ('prizes', 'print', 'consumables', 'event_supplies')),
-  constraint items_print_kind_check check (category <> 'print' or kind in ('Stickers', 'Postcards', 'Flyers'))
+  constraint items_print_kind_check check (category <> 'print' or kind in ('Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print'))
 );
 create unique index items_sku_unique on public.items (lower(sku));
 
@@ -71,6 +71,19 @@ create table public.admins (
   user_id  uuid primary key references auth.users(id) on delete cascade,
   added_at timestamptz not null default now()
 );
+
+-- Product list (catalogue): the master list of SKUs people pick from when adding
+-- an item. A product only appears in inventory once someone sets it up with a
+-- category and kind. Anyone signed in can add products; only admins can remove them.
+create table public.products (
+  id               uuid primary key default gen_random_uuid(),
+  sku              text not null check (btrim(sku) <> ''),
+  name             text not null check (btrim(name) <> ''),
+  source           text not null default 'manual' check (source in ('csv', 'manual')),
+  created_at       timestamptz not null default now(),
+  created_by_email text
+);
+create unique index products_sku_unique on public.products (lower(sku));
 
 -- The ledger is append-only.
 create function public.prevent_ledger_changes() returns trigger
@@ -355,8 +368,8 @@ begin
     raise exception 'Category must be one of: Partner prizes, Print material, Consumables, Event supplies.';
   end if;
   if nullif(btrim(p_kind), '') is null then raise exception 'Kind is required.'; end if;
-  if p_category = 'print' and btrim(p_kind) not in ('Stickers', 'Postcards', 'Flyers') then
-    raise exception 'Kind for Print material must be one of: Stickers, Postcards, Flyers.';
+  if p_category = 'print' and btrim(p_kind) not in ('Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print') then
+    raise exception 'Kind for Print material must be one of: Stickers, Postcards, Flyers, Business cards, Other print.';
   end if;
   if coalesce(p_reorder_level, 0) < 0 then raise exception 'Reorder level cannot be negative.'; end if;
   if coalesce(p_opening_qty, 0) < 0 then raise exception 'Opening quantity cannot be negative.'; end if;
@@ -368,6 +381,11 @@ begin
   values (btrim(p_sku), btrim(p_name), p_category, btrim(p_kind), nullif(btrim(p_model_number), ''),
           coalesce(nullif(btrim(p_unit), ''), 'pcs'), coalesce(p_reorder_level, 0), nullif(btrim(p_notes), ''))
   returning * into v_item;
+
+  -- every inventory item is also in the product list
+  insert into public.products (sku, name, source, created_by_email)
+  values (v_item.sku, v_item.name, 'manual', auth.jwt() ->> 'email')
+  on conflict ((lower(sku))) do nothing;
 
   if coalesce(p_opening_qty, 0) > 0 then
     perform public.record_movement(v_item.id, 'opening', p_opening_qty);
@@ -409,19 +427,77 @@ begin
   return jsonb_array_length(p_rows);
 end $$;
 
+-- Add a product to the list. Anyone signed in.
+create function public.add_product(p_sku text, p_name text default null) returns public.products
+language plpgsql security definer set search_path = public as $$
+declare
+  v_sku  text := regexp_replace(btrim(coalesce(p_sku, '')), '\s+', ' ', 'g');
+  v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_row  public.products;
+begin
+  perform public._require_user();
+  if v_sku = '' then raise exception 'Product SKU is required.'; end if;
+  if exists (select 1 from public.products where lower(sku) = lower(v_sku)) then
+    raise exception 'A product with SKU "%" is already in the list.', v_sku;
+  end if;
+  insert into public.products (sku, name, source, created_by_email)
+  values (v_sku, coalesce(nullif(v_name, ''), v_sku), 'manual', auth.jwt() ->> 'email')
+  returning * into v_row;
+  return v_row;
+end $$;
+
+-- Remove a product from the list. Admins only. Inventory items are not affected.
+create function public.remove_product(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._require_user();
+  if not public.is_admin() then raise exception 'Only an admin can remove products.'; end if;
+  delete from public.products where id = p_id;
+  if not found then raise exception 'Product not found.'; end if;
+end $$;
+
+-- Upload a product list. Admins only. Adds new SKUs, skips existing ones, never deletes.
+-- p_rows = [{"sku": "...", "name": "..."}, ...]
+create function public.import_products(p_rows jsonb) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  v_added integer;
+begin
+  perform public._require_user();
+  if not public.is_admin() then raise exception 'Only an admin can upload the product list.'; end if;
+  with src as (
+    select distinct on (lower(s)) s as sku, coalesce(nullif(n, ''), s) as name
+    from (
+      select regexp_replace(btrim(coalesce(r ->> 'sku', '')), '\s+', ' ', 'g')  as s,
+             regexp_replace(btrim(coalesce(r ->> 'name', '')), '\s+', ' ', 'g') as n
+      from jsonb_array_elements(coalesce(p_rows, '[]')) r
+    ) x
+    where s <> ''
+  ), ins as (
+    insert into public.products (sku, name, source, created_by_email)
+    select sku, name, 'csv', auth.jwt() ->> 'email' from src
+    on conflict ((lower(sku))) do nothing
+    returning 1
+  )
+  select count(*) into v_added from ins;
+  return v_added;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Security: only signed-in users; stock only changes through functions
 -- ---------------------------------------------------------------------
 alter table public.items     enable row level security;
 alter table public.movements enable row level security;
 alter table public.admins    enable row level security;
+alter table public.products  enable row level security;
 
 create policy "signed-in users can view items"     on public.items     for select to authenticated using (true);
 create policy "signed-in users can edit items"     on public.items     for update to authenticated using (true) with check (true);
 create policy "signed-in users can view movements" on public.movements for select to authenticated using (true);
+create policy "signed-in users can view products"  on public.products  for select to authenticated using (true);
 
-revoke all on public.items, public.movements, public.stock_levels, public.admins from anon, authenticated;
-grant select on public.items, public.movements, public.stock_levels to authenticated;
+revoke all on public.items, public.movements, public.stock_levels, public.admins, public.products from anon, authenticated;
+grant select on public.items, public.movements, public.stock_levels, public.products to authenticated;
 -- Item code is permanent; everything else on an item can be edited.
 grant update (name, category, kind, model_number, unit, reorder_level, notes, is_active) on public.items to authenticated;
 
@@ -432,3 +508,6 @@ grant execute on function public.record_batch(text, jsonb, text, text, text, tex
 grant execute on function public.reverse_movement(bigint, text) to authenticated;
 grant execute on function public.create_item(text, text, text, text, text, text, integer, text, integer) to authenticated;
 grant execute on function public.import_items(jsonb) to authenticated;
+grant execute on function public.add_product(text, text) to authenticated;
+grant execute on function public.remove_product(uuid) to authenticated;
+grant execute on function public.import_products(jsonb) to authenticated;

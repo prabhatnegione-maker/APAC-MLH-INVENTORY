@@ -205,6 +205,8 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; }
 .avail .val { font-weight: 650; font-size: 16px; font-variant-numeric: tabular-nums; }
 .avail .after.bad { color: var(--out); }
 
+.setup-note { margin: 0 0 16px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text-2); }
+
 /* Multi-item lines */
 .lines { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
 .line { display: grid; grid-template-columns: minmax(0, 1fr) 110px 34px; gap: 8px; align-items: start; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }

@@ -29,7 +29,7 @@
   // Suggested kinds per category. Print material must use one of its kinds exactly.
   const KINDS = {
     prizes: ['Keyboards', 'IoT kits', 'Dev kits', 'Hardware wallets', 'Other prizes'],
-    print: ['Stickers', 'Postcards', 'Flyers'],
+    print: ['Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print'],
     consumables: ['Tapes', 'Cutters', 'Zipper bags', 'Other stationery'],
     event_supplies: ['Table cloths', 'Banners', 'Standees', 'Hardware lab'],
   };
@@ -69,6 +69,7 @@
 
   function normalizeCategory(value) {
     const v = clean(value).toLowerCase().replace(/[\s-]+/g, '_');
+    if (!v) fail('Please choose a category.');
     if (CATEGORIES[v]) return v;
     const byLabel = Object.keys(CATEGORIES).find((k) => CATEGORIES[k].toLowerCase().replace(/[\s-]+/g, '_') === v);
     if (byLabel) return byLabel;
@@ -136,7 +137,7 @@
   }
 
   // ---------- state helpers ----------
-  function emptyState() { return { items: [], movements: [], seq: 0 }; }
+  function emptyState() { return { items: [], movements: [], products: [], seq: 0 }; }
 
   function newId() {
     return (typeof crypto !== 'undefined' && crypto.randomUUID)
@@ -317,6 +318,51 @@
     return movement;
   }
 
+  // ---------- product catalogue (the master list of SKUs) ----------
+  function normalizeProduct(input) {
+    const sku = clean(input.sku).replace(/\s+/g, ' ');
+    const name = clean(input.name).replace(/\s+/g, ' ') || sku;
+    if (!sku) fail('Product SKU is required.');
+    return { sku, name };
+  }
+
+  function findProduct(state, sku) {
+    const k = clean(sku).toLowerCase();
+    return (state.products || []).find((p) => p.sku.toLowerCase() === k) || null;
+  }
+
+  // Anyone can add a product to the list.
+  function addProduct(state, input, ctx, source) {
+    const d = normalizeProduct(input);
+    if (findProduct(state, d.sku)) fail(`A product with SKU "${d.sku}" is already in the list.`);
+    const product = { id: ctx.newId(), ...d, source: source || 'manual', created_at: ctx.now(), created_by_email: ctx.user };
+    state.products = state.products || [];
+    state.products.push(product);
+    return product;
+  }
+
+  // Only admins can remove products. Items already in inventory are not affected.
+  function removeProduct(state, id, ctx) {
+    if (!ctx.isAdmin) fail('Only an admin can remove products.');
+    const before = (state.products || []).length;
+    state.products = (state.products || []).filter((p) => p.id !== id);
+    if (state.products.length === before) fail('Product not found.');
+  }
+
+  // Admin bulk upload: adds new SKUs, skips ones already listed, never deletes.
+  function importProducts(state, rows, ctx) {
+    if (!ctx.isAdmin) fail('Only an admin can upload the product list.');
+    let added = 0;
+    for (const r of rows) {
+      let d;
+      try { d = normalizeProduct(r); } catch (e) { continue; }
+      if (findProduct(state, d.sku)) continue;
+      addProduct(state, d, ctx, 'csv');
+      added++;
+    }
+    return added;
+  }
+
   function createItem(state, input, ctx) {
     const data = normalizeItem(input);
     const opening = normalizeOpening(input.opening_qty);
@@ -325,6 +371,7 @@
     }
     const item = { id: ctx.newId(), ...data, is_active: true, created_at: ctx.now() };
     state.items.push(item);
+    if (!findProduct(state, data.sku)) addProduct(state, { sku: data.sku, name: data.name }, ctx);
     const movement = opening > 0 ? recordMovement(state, { item_id: item.id, type: 'opening', quantity: opening }, ctx) : null;
     return { item, movement };
   }
@@ -377,7 +424,7 @@
   }
 
   const HEADER_ALIASES = {
-    sku: ['sku', 'item_code', 'code', 'itemcode'],
+    sku: ['sku', 'item_code', 'code', 'itemcode', 'product_sku'],
     name: ['name', 'item_name', 'item', 'product', 'product_name'],
     category: ['category', 'group'],
     kind: ['kind', 'sub_category', 'subcategory', 'sub-category', 'type', 'sub_type'],
@@ -454,6 +501,10 @@
     recordBatch(state, { type: 'scrap', reason: 'Outdated', note: '2025 season design', lines: lines([['PR-PC-2026', 1350]]) }, ctx);
     recordBatch(state, { type: 'ship', reference: 'ORD-10440', party: 'Hack Mumbai', lines: lines([['PZ-ESP32', 12], ['PZ-IOT-KIT', 2], ['CS-TAPE-48', 4]]) }, ctx);
     recordMovement(state, { item_id: ids['CS-TAPE-48'], type: 'adjust', quantity: 54, note: 'Monthly count' }, ctx);
+    for (const sku of ['Cloudflare Sticker', 'Cloudflare Postcard', 'Solana Unruggable Hardware Wallets', 'DigiKey Hardware Lab Box 1',
+      'Sharpies (Multiple Colors)', 'MLH 6x9 Letter Envelope', 'GitHub Octocat Stickers', 'Hack Day Flyer', 'MLH Winner Pin', 'Blue Tablecloth']) {
+      addProduct(state, { sku }, ctx, 'csv');
+    }
     return state;
   }
 
@@ -463,6 +514,7 @@
     InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory, normalizeKind, validateHeader,
     emptyState, defaultCtx, balanceOf, statusFor, stockLevels,
     recordMovement, recordBatch, reverseMovement, createItem, updateItem, importItems,
+    normalizeProduct, findProduct, addProduct, removeProduct, importProducts,
     parseCSV, rowsFromCSV, toCSV, CSV_TEMPLATE, sampleState,
   };
 });

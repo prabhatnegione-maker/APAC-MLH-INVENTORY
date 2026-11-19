@@ -74,3 +74,23 @@ select import_items('[{"sku":"A","name":"Tape","category":"consumables","kind":"
 reset role;
 select sku, category, kind, on_hand, out_at_events, status from stock_levels order by sku;
 select id, type, qty_change, balance_after, reason, reference, party, batch_id is not null as in_batch, created_by_email from movements order by id;
+
+-- ---------- product list ----------
+set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+set request.jwt.claims = '{"email":"staff@example.com"}';
+select sku, name, source from add_product('  Cloudflare   Sticker ', null);          -- staff can add; spaces tidied, name defaults to sku
+select add_product('cloudflare sticker', 'dup');                                       -- expect error: already listed
+select add_product('', 'x');                                                           -- expect error: sku required
+select remove_product((select id from products where sku='Cloudflare Sticker'));      -- expect error: admin only
+select import_products('[{"sku":"X1","name":"X one"}]');                               -- expect error: admin only
+insert into products(sku,name) values ('Z','Z');                                       -- expect error: direct write blocked
+select sku from create_item('PR-BC','Business card','print','Business cards');        -- new print kind ok; auto-added to product list
+select count(*) as auto_added from products where sku='PR-BC';
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select import_products('[{"sku":"X1","name":"X one"},{"sku":" x1 ","name":"dup in file"},{"sku":"cloudflare sticker"},{"sku":""},{"sku":"X2"}]') as added;  -- 2 added
+select remove_product((select id from products where sku='X2'));
+select remove_product('00000000-0000-0000-0000-000000000000');                         -- expect error: not found
+reset role;
+select sku, name, source from products order by sku;

@@ -71,6 +71,26 @@ assert.deepStrictEqual(unknownHeaders, ['Colour']);
 assert.strictEqual(L.rowsFromCSV(L.CSV_TEMPLATE).rows.length, 4);
 assert.ok(L.toCSV([{ a: '=SUM(A1)' }], [{ label: 'a', value: 'a' }]).includes("'=SUM"));
 
+
+// product list
+const ps = L.emptyState();
+L.addProduct(ps, { sku: '  Cloudflare   Sticker ' }, ctx);
+assert.deepStrictEqual([ps.products[0].sku, ps.products[0].name], ['Cloudflare Sticker', 'Cloudflare Sticker']);
+throws(() => L.addProduct(ps, { sku: 'cloudflare sticker' }, ctx), /already in the list/);
+throws(() => L.addProduct(ps, { sku: ' ' }, ctx), /SKU is required/);
+throws(() => L.removeProduct(ps, ps.products[0].id, ctx), /Only an admin/);
+throws(() => L.importProducts(ps, [{ sku: 'X' }], ctx), /Only an admin/);
+assert.strictEqual(L.importProducts(ps, [{ sku: 'X1', name: 'X one' }, { sku: ' x1 ' }, { sku: 'cloudflare sticker' }, { sku: '' }, { sku: 'X2' }], admin), 2);
+L.removeProduct(ps, ps.products.find((p) => p.sku === 'X2').id, admin);
+throws(() => L.removeProduct(ps, 'nope', admin), /not found/);
+L.createItem(ps, { sku: 'PR-BC', name: 'Business card', category: 'print', kind: 'business card' }, ctx);
+assert.ok(L.findProduct(ps, 'pr-bc'), 'new items are added to the product list');
+assert.strictEqual(ps.items[0].kind, 'Business cards');
+L.createItem(ps, { sku: 'Cloudflare Sticker', name: 'Cloudflare Sticker', category: 'print', kind: 'Stickers' }, ctx);
+assert.strictEqual(ps.products.filter((p) => p.sku.toLowerCase() === 'cloudflare sticker').length, 1, 'no duplicate product');
+const r2 = L.rowsFromCSV('Product Name,Product SKU,Size\nA name,A-SKU,small\n');
+assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
+
 // sample data is consistent
 const demo = L.sampleState('demo');
 assert.ok(L.stockLevels(demo).every((i) => i.on_hand >= 0));

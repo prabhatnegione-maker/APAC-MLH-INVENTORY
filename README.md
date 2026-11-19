@@ -2,17 +2,18 @@
 
 A simple web dashboard to run the warehouse: what's on the shelves, what goes out in orders, what comes back, and what gets scrapped.
 
-**Categories and kinds**: every item has a category and a kind:
+**Categories and kinds**: every item has a category and a kind. A product from the product list must be given its category and kind (once) before any stock can be added for it:
 
 | Category | Kinds |
 |---|---|
 | Partner prizes | Keyboards, IoT kits, Dev kits, Hardware wallets, … (free text) |
-| Print material | **Stickers, Postcards, Flyers** (must be one of these) |
+| Print material | **Stickers, Postcards, Flyers, Business cards, Other print** (must be one of these) |
 | Consumables | Tapes, Cutters, Zipper bags, … (stationery, free text) |
 | Event supplies | Table cloths, Banners, Standees, Hardware lab (things that come back after events) |
 
 **Screens**
 - **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, event supplies currently out at events
+- **Products**: the master product list (SKU + name, from the global All_Products list). Pick from it when adding items. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
 - **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
 - **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)

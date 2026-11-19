@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const L = window.InvLogic;
-  const DEMO_KEY = 'warehouse-inventory-demo-v2';
+  const DEMO_KEY = 'warehouse-inventory-demo-v3';
   const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 
   function filterMovements(list, opts) {
@@ -55,6 +55,10 @@
     async recordBatch(input) { const r = L.recordBatch(this.state, input, this.ctx); this._save(); return r; }
     async reverseMovement(id, note) { const r = L.reverseMovement(this.state, id, note, this.ctx); this._save(); return r; }
     async importItems(rows) { const n = L.importItems(this.state, rows, this.ctx); this._save(); return n; }
+    async listProducts() { return (this.state.products || []).slice().sort((a, b) => a.name.localeCompare(b.name)); }
+    async addProduct(input) { const r = L.addProduct(this.state, input, this.ctx); this._save(); return r; }
+    async removeProduct(id) { L.removeProduct(this.state, id, this.ctx); this._save(); }
+    async importProducts(rows) { const n = L.importProducts(this.state, rows, this.ctx); this._save(); return n; }
     resetEmpty() { this.state = L.emptyState(); this._save(); }
     resetSample() { this.state = L.sampleState('Demo user'); this._save(); }
   }
@@ -159,6 +163,19 @@
     async importItems(rows) {
       const clean = rows.map((r) => ({ ...L.normalizeItem(r), opening_qty: L.normalizeOpening(r.opening_qty) }));
       return check(await this.sb.rpc('import_items', { p_rows: clean }));
+    }
+    async listProducts() {
+      return check(await this.sb.from('products').select('*').order('name').limit(5000));
+    }
+    async addProduct(input) {
+      const d = L.normalizeProduct(input);
+      return check(await this.sb.rpc('add_product', { p_sku: d.sku, p_name: d.name }));
+    }
+    async removeProduct(id) { check(await this.sb.rpc('remove_product', { p_id: id })); }
+    async importProducts(rows) {
+      const clean = [];
+      for (const r of rows) { try { clean.push(L.normalizeProduct(r)); } catch (e) { /* skip blank rows */ } }
+      return check(await this.sb.rpc('import_products', { p_rows: clean }));
     }
   }
 
