@@ -58,6 +58,7 @@
   function filterMovements(list, opts) {
     let out = list;
     if (opts.itemId) out = out.filter((m) => m.item_id === opts.itemId);
+    if (opts.orderId) out = out.filter((m) => m.order_id === opts.orderId);
     if (opts.type) out = out.filter((m) => m.type === opts.type);
     if (opts.from) out = out.filter((m) => m.created_at >= opts.from);
     if (opts.to) out = out.filter((m) => m.created_at < opts.to);
@@ -78,6 +79,7 @@
       } catch (e) {
         this.state = L.sampleState('Demo user');
       }
+      L.ensureOrders(this.state);
       this._save();
     }
     _save() { try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); } catch (e) { /* storage unavailable */ } }
@@ -106,6 +108,19 @@
     async addProduct(input) { const r = L.addProduct(this.state, input, this.ctx); this._save(); return r; }
     async removeProduct(id) { L.removeProduct(this.state, id, this.ctx); this._save(); }
     async importProducts(rows) { const n = L.importProducts(this.state, rows, this.ctx); this._save(); return n; }
+    // Orders
+    async listOrders() {
+      return L.orderSummaries(this.state).sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || '')) || b.created_at.localeCompare(a.created_at));
+    }
+    async getOrder(id) {
+      const order = L.orderSummaries(this.state).find((o) => o.id === id);
+      if (!order) throw new Error('Order not found.');
+      return { order, lines: L.orderLineStatus(this.state, id), movements: await this.listMovements({ orderId: id }) };
+    }
+    async importOrders(rows) { const r = L.importOrders(this.state, rows, this.ctx); this._save(); return r; }
+    async matchSku(ext, our) { L.matchSku(this.state, ext, our, this.ctx); this._save(); }
+    async setOrderStatus(id, status) { const r = L.setOrderStatus(this.state, id, status, this.ctx); this._save(); return r; }
+    async deleteOrder(id) { L.deleteOrder(this.state, id, this.ctx); this._save(); }
     // Photos (demo keeps a small copy in this browser)
     async setItemPhoto(itemId, file) {
       const item = this.state.items.find((i) => i.id === itemId); if (!item) throw new Error('Item not found.');
@@ -265,6 +280,7 @@
         .order('created_at', { ascending: false }).order('id', { ascending: false })
         .limit(opts.limit || 1000);
       if (opts.itemId) q = q.eq('item_id', opts.itemId);
+      if (opts.orderId) q = q.eq('order_id', opts.orderId);
       if (opts.type) q = q.eq('type', opts.type);
       if (opts.from) q = q.gte('created_at', opts.from);
       if (opts.to) q = q.lt('created_at', opts.to);
@@ -296,7 +312,7 @@
       }));
     }
     async recordBatch(input) {
-      L.validateHeader(input.type, input);
+      L.validateHeader(input.type, input.order_id ? { ...input, reference: input.reference || 'order' } : input);
       const lines = (input.lines || []).map((l, i) => {
         if (!l.item_id) throw new Error(`Line ${i + 1}: please choose an item.`);
         let q;
@@ -306,6 +322,7 @@
       return check(await this.sb.rpc('record_batch', {
         p_type: input.type, p_lines: lines, p_reason: input.reason || null,
         p_reference: input.reference || null, p_party: input.party || null, p_note: input.note || null,
+        p_order_id: input.order_id || null,
       }));
     }
     async reverseMovement(id, note) {
@@ -315,6 +332,24 @@
       const clean = rows.map((r) => ({ ...L.normalizeItem(r), opening_qty: L.normalizeOpening(r.opening_qty) }));
       return check(await this.sb.rpc('import_items', { p_rows: clean }));
     }
+    async listOrders() {
+      return check(await this.sb.from('order_summary').select('*')
+        .order('order_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(5000));
+    }
+    async getOrder(id) {
+      const [o, lines, movements] = await Promise.all([
+        this.sb.from('order_summary').select('*').eq('id', id).maybeSingle(),
+        this.sb.from('order_line_status').select('*').eq('order_id', id).order('line_no'),
+        this.listMovements({ orderId: id }),
+      ]);
+      const order = check(o);
+      if (!order) throw new Error('Order not found.');
+      return { order, lines: check(lines), movements };
+    }
+    async importOrders(rows) { return check(await this.sb.rpc('import_orders', { p_rows: rows })); }
+    async matchSku(ext, our) { check(await this.sb.rpc('match_sku', { p_external_sku: ext, p_our_sku: our || null })); }
+    async setOrderStatus(id, status) { return check(await this.sb.rpc('set_order_status', { p_order_id: id, p_status: status })); }
+    async deleteOrder(id) { check(await this.sb.rpc('delete_order', { p_order_id: id })); }
     async listProducts() {
       return check(await this.sb.from('products').select('*').order('name').limit(5000));
     }

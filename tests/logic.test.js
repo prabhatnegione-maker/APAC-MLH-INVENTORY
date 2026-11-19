@@ -91,7 +91,71 @@ assert.strictEqual(ps.products.filter((p) => p.sku.toLowerCase() === 'cloudflare
 const r2 = L.rowsFromCSV('Product Name,Product SKU,Size\nA name,A-SKU,small\n');
 assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
 
+// orders: same rules as the database tests
+{
+  const o = L.emptyState();
+  const okb = L.createItem(o, { sku: 'PZ-KB', name: 'Keyboard', category: 'prizes', kind: 'Keyboards', opening_qty: 20 }, ctx).item;
+  const ostk = L.createItem(o, { sku: 'PR-STK', name: 'Sticker', category: 'print', kind: 'Stickers', opening_qty: 500 }, ctx).item;
+  L.addProduct(o, { sku: 'Winner Pin' }, ctx, 'csv');
+  const r1 = L.importOrders(o, [
+    { order_number: 'SS-1001', order_date: '2026-11-18', event: 'HackIndia', country: 'IN', sku: 'pz-kb', name: 'Keyboard', quantity: '2' },
+    { order_number: 'SS-1001', sku: 'PR-STK', quantity: 10 },
+    { order_number: 'SS-1001', sku: 'PZ-KB', quantity: 1 },
+    { order_number: 'ss-1002', sku: 'SHIP Sticker', quantity: 5 },
+    { order_number: 'ss-1002', sku: 'winner pin', quantity: 1 },
+  ], ctx);
+  assert.deepStrictEqual(r1, { added: 2, skipped: 0, lines: 4 });
+  assert.deepStrictEqual(L.importOrders(o, [{ order_number: 'SS-1001', sku: 'X', quantity: 1 }, { order_number: 'SS-1003', sku: 'PZ-KB', quantity: 1 }], ctx), { added: 1, skipped: 1, lines: 1 });
+  throws(() => L.importOrders(o, [{ order_number: 'A', sku: 'PZ-KB', quantity: 1 }, { order_number: 'B', sku: 'PZ-KB', quantity: 'two' }], ctx), /Row 2 \(order B\): quantity must be a whole number/);
+  throws(() => L.importOrders(o, [{ order_number: 'A', sku: 'PZ-KB', quantity: 0 }], ctx), /more than 0/);
+  throws(() => L.importOrders(o, [{ order_number: 'A', sku: '', quantity: 1 }], ctx), /SKU is missing/);
+  throws(() => L.importOrders(o, [{ order_number: 'A', order_date: '2026-02-30', sku: 'X', quantity: 1 }], ctx), /not a valid date/);
+  throws(() => L.importOrders(o, [], ctx), /no order lines/);
+  assert.strictEqual(o.orders.length, 3);
+  const sum = (n) => L.orderSummaries(o).find((x) => x.order_number === n);
+  const o1 = sum('SS-1001'), o2 = sum('ss-1002');
+  assert.strictEqual(o1.requested, 13); assert.strictEqual(o1.line_count, 2); assert.strictEqual(o1.progress, 'open');
+  assert.strictEqual(o2.unmatched_lines, 1);  // "winner pin" matches the product list; "SHIP Sticker" doesn't
+  throws(() => L.matchSku(o, 'SHIP Sticker', 'nope', ctx), /not in the product list/);
+  L.matchSku(o, 'SHIP Sticker', 'pr-stk', ctx);
+  assert.strictEqual(L.orderLineStatus(o, o2.id)[0].item_name, 'Sticker');
+  assert.strictEqual(sum('ss-1002').unmatched_lines, 0);
+  L.recordBatch(o, { type: 'ship', order_id: o1.id, reference: 'IGNORED', lines: [{ item_id: okb.id, quantity: 1 }] }, ctx);
+  assert.strictEqual(o.movements.at(-1).reference, 'SS-1001'); assert.strictEqual(o.movements.at(-1).order_id, o1.id);
+  assert.strictEqual(sum('SS-1001').progress, 'partly_packed');
+  throws(() => L.recordBatch(o, { type: 'inward', reason: 'Purchase order', reference: 'PO', order_id: o1.id, lines: [{ item_id: okb.id, quantity: 1 }] }, ctx), /Only packing & shipping/);
+  throws(() => L.recordBatch(o, { type: 'ship', order_id: 'nope', lines: [{ item_id: okb.id, quantity: 1 }] }, ctx), /Order not found/);
+  L.recordBatch(o, { type: 'ship', order_id: o1.id, lines: [{ item_id: okb.id, quantity: 2 }, { item_id: ostk.id, quantity: 10 }] }, ctx);
+  assert.strictEqual(sum('SS-1001').progress, 'packed'); assert.strictEqual(sum('SS-1001').shipped, 13);
+  L.setOrderStatus(o, o2.id, 'cancelled', ctx);
+  assert.strictEqual(sum('ss-1002').progress, 'cancelled');
+  throws(() => L.recordBatch(o, { type: 'ship', order_id: o2.id, lines: [{ item_id: ostk.id, quantity: 5 }] }, ctx), /is cancelled/);
+  L.setOrderStatus(o, o2.id, 'open', ctx);
+  throws(() => L.setOrderStatus(o, o2.id, 'done', ctx), /Unknown order status/);
+  throws(() => L.deleteOrder(o, o2.id, ctx), /Only an admin/);
+  throws(() => L.deleteOrder(o, o1.id, admin), /already been packed/);
+  const rev = L.reverseMovement(o, o.movements.at(-1).id, null, admin);
+  assert.strictEqual(rev.order_id, o1.id); assert.strictEqual(sum('SS-1001').progress, 'partly_packed');
+  L.deleteOrder(o, o2.id, admin);
+  assert.ok(!o.order_lines.some((l) => l.order_id === o2.id));
+  // reading a ShipStation-style export
+  const table = L.parseCSV('Order - Number,Date - Order Date,Item - SKU,Item - Name,Item - Qty,Ship To - Country,Ship To - Company\n' +
+    '1001,11/18/2026 10:15 AM,PZ-KB,Keyboard,2,IN,HackIndia\n1001,11/18/2026,PR-STK,Sticker,10,IN,HackIndia\n2001,11/19/2026,PZ-KB,Keyboard,1,US,Hack NY\n,,,,,,\n');
+  const map = L.guessOrderColumns(table[0]);
+  assert.deepStrictEqual(map, { order_number: 0, sku: 2, quantity: 4, name: 3, order_date: 1, event: 6, country: 5 });
+  const read = L.orderRowsFromTable(table, map, { countries: L.INDIA });
+  assert.strictEqual(read.rows.length, 2); assert.strictEqual(read.otherCountry, 1);
+  assert.strictEqual(read.rows[0].order_date, '2026-11-18'); assert.strictEqual(read.rows[0].event, 'HackIndia');
+  assert.strictEqual(L.parseOrderDate('18/11/2026'), '2026-11-18');
+  assert.strictEqual(L.parseOrderDate('2026-11-18T10:00:00Z'), '2026-11-18');
+  assert.strictEqual(L.parseOrderDate('soon'), null);
+  // demo states saved before orders existed still work
+  const old = { items: [], movements: [], products: [], seq: 0 };
+  assert.deepStrictEqual(L.orderSummaries(old), []);
+}
+
 // sample data is consistent
 const demo = L.sampleState('demo');
 assert.ok(L.stockLevels(demo).every((i) => i.on_hand >= 0));
+assert.deepStrictEqual(L.orderSummaries(demo).map((x) => [x.order_number, x.progress, x.unmatched_lines]), [['ORD-10440', 'packed', 0], ['ORD-10452', 'open', 1]]);
 console.log('All logic tests passed.', L.stockLevels(demo).filter((i) => i.out_at_events).map((i) => `${i.sku} out:${i.out_at_events}`).join(' '));

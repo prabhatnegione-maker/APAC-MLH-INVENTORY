@@ -158,7 +158,7 @@
   }
 
   // ---------- state helpers ----------
-  function emptyState() { return { items: [], movements: [], products: [], seq: 0 }; }
+  function emptyState() { return { items: [], movements: [], products: [], orders: [], order_lines: [], sku_matches: [], seq: 0, lineSeq: 0 }; }
 
   function newId() {
     return (typeof crypto !== 'undefined' && crypto.randomUUID)
@@ -226,7 +226,9 @@
     const type = input.type;
     const qty = wholeNumber(input.quantity, type === 'adjust' ? 'Counted quantity' : 'Quantity');
     let reason = orNull(input.reason);
-    const reference = orNull(input.reference);
+    let reference = orNull(input.reference);
+    const order = input.order_id ? orderForShipping(state, type, input.order_id) : null;
+    if (order) reference = order.order_number;
     const party = orNull(input.party);
     const note = orNull(input.note);
     const balance = balanceOf(state, item.id);
@@ -250,7 +252,7 @@
         break;
       case 'ship':
       case 'scrap':
-        validateHeader(type, input);
+        validateHeader(type, { ...input, reference });
         if (qty <= 0) fail('Quantity must be more than 0.');
         if (qty > balance) fail(`Not enough stock for "${item.name}": ${balance} ${item.unit} available, ${qty} requested.`);
         change = -qty;
@@ -276,6 +278,7 @@
       party,
       note,
       batch_id: input.batch_id || null,
+      order_id: order ? order.id : null,
       reverses_id: null,
       created_at: ctx.now(),
       created_by_email: ctx.user,
@@ -284,10 +287,19 @@
     return movement;
   }
 
+  function orderForShipping(state, type, orderId) {
+    const o = (state.orders || []).find((x) => x.id === orderId);
+    if (type !== 'ship') fail('Only packing & shipping entries can be linked to an order.');
+    if (!o) fail('Order not found.');
+    if (o.status === 'cancelled') fail(`Order ${o.order_number} is cancelled. Reopen it before packing against it.`);
+    return o;
+  }
+
   // One Inward / Packing & shipping / Scrap entry with several items. All lines succeed or none do.
   function recordBatch(state, input, ctx) {
     const type = input.type;
     if (!BATCH_TYPES.includes(type)) fail(`Unknown entry type "${type}".`);
+    if (input.order_id) input = { ...input, reference: orderForShipping(state, type, input.order_id).order_number };
     validateHeader(type, input);
     const lines = (input.lines || []).filter((l) => l && (l.item_id || clean(l.quantity)));
     if (!lines.length) fail('Add at least one item.');
@@ -331,6 +343,7 @@
       party: orig.party || null,
       note: orNull(note),
       batch_id: null,
+      order_id: orig.order_id || null,
       reverses_id: orig.id,
       created_at: ctx.now(),
       created_by_email: ctx.user,
@@ -489,6 +502,207 @@
     { sku: 'EV-STANDEE-01', name: 'MLH roll-up standee', category: 'Event supplies', kind: 'Standees', model_number: '', unit: 'pcs', reorder_level: 2, opening_qty: 8, notes: '' },
   ], ['sku', 'name', 'category', 'kind', 'model_number', 'unit', 'reorder_level', 'opening_qty', 'notes'].map((k) => ({ label: k, value: k })));
 
+  // ---------- orders (imported from ShipStation) ----------
+  // Same rules as the database functions import_orders / match_sku / set_order_status / delete_order.
+  function ensureOrders(state) {
+    if (!state.orders) state.orders = [];
+    if (!state.order_lines) state.order_lines = [];
+    if (!state.sku_matches) state.sku_matches = [];
+    if (!state.lineSeq) state.lineSeq = state.order_lines.reduce((m, l) => Math.max(m, l.id), 0);
+    return state;
+  }
+  const lc = (v) => String(v || '').toLowerCase();
+  const tidy = (v) => clean(v).replace(/\s+/g, ' ');
+
+  function validDate(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    if (!m) return false;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+  }
+
+  function importOrders(state, rows, ctx) {
+    ensureOrders(state);
+    if (!Array.isArray(rows) || !rows.length) fail('The file has no order lines to import.');
+    const src = rows.map((r, i) => {
+      const idx = i + 1;
+      const num = clean(r.order_number);
+      if (!num) fail(`Row ${idx}: the order number is missing.`);
+      const sku = tidy(r.sku);
+      if (!sku) fail(`Row ${idx} (order ${num}): the SKU is missing.`);
+      const qs = clean(r.quantity);
+      if (!/^[+-]?\d+$/.test(qs)) fail(`Row ${idx} (order ${num}): quantity must be a whole number.`);
+      const qty = parseInt(qs, 10);
+      if (qty <= 0) fail(`Row ${idx} (order ${num}): quantity must be more than 0.`);
+      const date = clean(r.order_date);
+      if (date && !validDate(date)) fail(`Row ${idx} (order ${num}): "${date}" is not a valid date.`);
+      return { idx, num, date: date || null, event: orNull(r.event), country: orNull(r.country), sku, name: tidy(r.name) || null, qty };
+    });
+    const groups = new Map();
+    for (const r of src) {
+      if (!groups.has(lc(r.num))) groups.set(lc(r.num), []);
+      groups.get(lc(r.num)).push(r);
+    }
+    let added = 0, lines = 0;
+    for (const [key, list] of groups) {
+      if (state.orders.some((o) => lc(o.order_number) === key)) continue;
+      const first = (f) => (list.find((r) => r[f]) || {})[f] || null;
+      const dates = list.map((r) => r.date).filter(Boolean).sort();
+      const order = {
+        id: ctx.newId(), order_number: list[0].num, order_date: dates[0] || null, event: first('event'), country: first('country'),
+        status: 'open', source: 'csv', created_at: ctx.now(), created_by_email: ctx.user, updated_at: null, updated_by_email: null,
+      };
+      state.orders.push(order); added++;
+      const bySku = new Map();
+      for (const r of list) {
+        if (!bySku.has(lc(r.sku))) bySku.set(lc(r.sku), { sku: r.sku, name: null, quantity: 0 });
+        const l = bySku.get(lc(r.sku));
+        l.quantity += r.qty; if (!l.name && r.name) l.name = r.name;
+      }
+      let n = 0;
+      for (const l of bySku.values()) {
+        state.order_lines.push({ id: ++state.lineSeq, order_id: order.id, line_no: ++n, sku: l.sku, name: l.name, quantity: l.quantity });
+        lines++;
+      }
+    }
+    return { added, skipped: groups.size - added, lines };
+  }
+
+  function matchSku(state, externalSku, ourSku, ctx) {
+    ensureOrders(state);
+    const ext = clean(externalSku);
+    let our = clean(ourSku);
+    if (!ext) fail('The ShipStation SKU is missing.');
+    state.sku_matches = state.sku_matches.filter((m) => lc(m.external_sku) !== lc(ext));
+    if (!our || lc(our) === lc(ext)) return;
+    const hit = state.items.find((i) => lc(i.sku) === lc(our)) || (state.products || []).find((p) => lc(p.sku) === lc(our));
+    if (!hit) fail(`"${our}" is not in the product list.`);
+    our = hit.sku;
+    state.sku_matches.push({ external_sku: ext, our_sku: our, created_at: ctx.now(), created_by_email: ctx.user });
+  }
+
+  function setOrderStatus(state, orderId, status, ctx) {
+    ensureOrders(state);
+    if (!['open', 'cancelled'].includes(status)) fail(`Unknown order status "${status}".`);
+    const o = state.orders.find((x) => x.id === orderId);
+    if (!o) fail('Order not found.');
+    Object.assign(o, { status, updated_at: ctx.now(), updated_by_email: ctx.user });
+    return o;
+  }
+
+  function deleteOrder(state, orderId, ctx) {
+    ensureOrders(state);
+    if (!ctx.isAdmin) fail('Only an admin can delete orders.');
+    if (state.movements.some((m) => m.order_id === orderId)) {
+      fail("Stock has already been packed for this order, so it can't be deleted. Cancel it instead.");
+    }
+    if (!state.orders.some((o) => o.id === orderId)) fail('Order not found.');
+    state.orders = state.orders.filter((o) => o.id !== orderId);
+    state.order_lines = state.order_lines.filter((l) => l.order_id !== orderId);
+  }
+
+  // Order lines matched to our items / product list, with how much was packed (like the order_line_status view).
+  function orderLineStatus(state, orderId) {
+    ensureOrders(state);
+    return state.order_lines.filter((l) => !orderId || l.order_id === orderId)
+      .sort((a, b) => a.line_no - b.line_no)
+      .map((l) => {
+        const m = state.sku_matches.find((x) => lc(x.external_sku) === lc(l.sku));
+        const our = m ? m.our_sku : l.sku;
+        const item = state.items.find((i) => lc(i.sku) === lc(our));
+        const product = (state.products || []).find((p) => lc(p.sku) === lc(our));
+        const shipped = item ? -state.movements.filter((mv) => mv.order_id === l.order_id && mv.item_id === item.id)
+          .reduce((s, mv) => s + mv.qty_change, 0) : 0;
+        return {
+          ...l, matched_sku: m ? m.our_sku : null,
+          item_id: item ? item.id : null, item_name: item ? item.name : null, item_unit: item ? item.unit : null,
+          product_id: product ? product.id : null, product_name: product ? product.name : null, shipped,
+        };
+      });
+  }
+
+  // One row per order with totals and progress (like the order_summary view).
+  function orderSummaries(state) {
+    ensureOrders(state);
+    return state.orders.map((o) => {
+      const ls = orderLineStatus(state, o.id);
+      const mv = state.movements.filter((m) => m.order_id === o.id);
+      const shipped = -mv.reduce((s, m) => s + m.qty_change, 0);
+      const allDone = ls.length > 0 && ls.every((l) => l.shipped >= l.quantity);
+      return {
+        ...o, line_count: ls.length, requested: ls.reduce((s, l) => s + l.quantity, 0),
+        unmatched_lines: ls.filter((l) => !l.item_id && !l.product_id).length, shipped,
+        last_shipped_at: mv.length ? mv.map((m) => m.created_at).sort().pop() : null,
+        progress: o.status === 'cancelled' ? 'cancelled' : shipped === 0 ? 'open' : allDone ? 'packed' : 'partly_packed',
+      };
+    });
+  }
+
+  const ORDER_PROGRESS = { open: 'To pack', partly_packed: 'Partly packed', packed: 'Packed', cancelled: 'Cancelled' };
+
+  // ---- reading a ShipStation export (any CSV with one row per order line) ----
+  const ORDER_FIELDS = [
+    { key: 'order_number', label: 'Order number', required: true, aliases: ['ordernumber', 'orderno', 'ordernum', 'order', 'orderid'] },
+    { key: 'sku', label: 'SKU', required: true, aliases: ['sku', 'itemsku', 'productsku', 'linesku', 'itemcode', 'productcode'] },
+    { key: 'quantity', label: 'Quantity', required: true, aliases: ['quantity', 'qty', 'itemquantity', 'itemqty', 'quantityordered', 'qtyordered'] },
+    { key: 'name', label: 'Item name', aliases: ['itemname', 'productname', 'name', 'item', 'itemdescription', 'description', 'itemtitle'] },
+    { key: 'order_date', label: 'Order date', aliases: ['orderdate', 'dateorderdate', 'date', 'orderdatetime', 'createdat', 'created', 'orderedat'] },
+    { key: 'event', label: 'Event / ship-to', aliases: ['event', 'eventname', 'hackathon', 'shiptocompany', 'company', 'store', 'storename'] },
+    { key: 'country', label: 'Country', aliases: ['country', 'shiptocountry', 'countrycode', 'shiptocountrycode', 'shippingcountry', 'destinationcountry'] },
+  ];
+  const compact = (h) => String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  // Best guess of which column holds which field. Returns { field: columnIndex | -1 }.
+  function guessOrderColumns(headers) {
+    const keys = headers.map(compact), used = new Set(), map = {};
+    for (const f of ORDER_FIELDS) {
+      map[f.key] = -1;
+      for (const a of f.aliases) {
+        const i = keys.findIndex((k, n) => k === a && !used.has(n));
+        if (i >= 0) { map[f.key] = i; used.add(i); break; }
+      }
+    }
+    return map;
+  }
+
+  // ShipStation dates look like 11/18/2026 10:15 AM (month first) or 2026-11-18. Returns YYYY-MM-DD or null.
+  function parseOrderDate(value) {
+    const s = clean(value);
+    if (!s) return null;
+    let y, m, d, x;
+    if ((x = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s))) { y = +x[1]; m = +x[2]; d = +x[3]; }
+    else if ((x = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/.exec(s))) {
+      y = +x[3] < 100 ? 2000 + +x[3] : +x[3];
+      if (+x[1] > 12) { d = +x[1]; m = +x[2]; } else { m = +x[1]; d = +x[2]; }
+    } else {
+      const t = Date.parse(s);
+      if (isNaN(t)) return null;
+      const dt = new Date(t); y = dt.getFullYear(); m = dt.getMonth() + 1; d = dt.getDate();
+    }
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return validDate(iso) ? iso : null;
+  }
+
+  const INDIA = ['india', 'in', 'ind'];
+
+  // Turn the CSV table into order rows using the chosen columns.
+  // opts.countries: a list of country values to keep (case-insensitive); empty = keep all.
+  function orderRowsFromTable(table, map, opts = {}) {
+    const keep = (opts.countries || []).map(lc);
+    const get = (r, key) => (map[key] >= 0 ? clean(r[map[key]]) : '');
+    let otherCountry = 0;
+    const rows = [];
+    for (const r of table.slice(1)) {
+      if (!ORDER_FIELDS.some((f) => get(r, f.key))) continue;
+      if (keep.length && map.country >= 0 && !keep.includes(lc(get(r, 'country')))) { otherCountry++; continue; }
+      rows.push({
+        order_number: get(r, 'order_number'), sku: get(r, 'sku'), quantity: get(r, 'quantity'), name: get(r, 'name'),
+        order_date: parseOrderDate(get(r, 'order_date')), event: get(r, 'event'), country: get(r, 'country'),
+      });
+    }
+    return { rows, otherCountry };
+  }
+
   // ---------- sample data for demo ----------
   function sampleState(user) {
     const state = emptyState();
@@ -520,7 +734,16 @@
     recordBatch(state, { type: 'inward', reason: 'Purchase order', reference: 'PO-2231', party: 'Sticker Mule', lines: lines([['PR-STK-LOGO', 2000]]) }, ctx);
     recordBatch(state, { type: 'inward', reason: 'Event return', reference: 'ORD-10421', party: 'HackIndia Delhi', lines: lines([['EV-TCLOTH', 4], ['EV-BANNER', 1]]) }, ctx);
     recordBatch(state, { type: 'scrap', reason: 'Outdated', note: '2025 season design', lines: lines([['PR-PC-2026', 1350]]) }, ctx);
-    recordBatch(state, { type: 'ship', reference: 'ORD-10440', party: 'Hack Mumbai', lines: lines([['PZ-ESP32', 12], ['PZ-IOT-KIT', 2], ['CS-TAPE-48', 4]]) }, ctx);
+    importOrders(state, [
+      { order_number: 'ORD-10440', order_date: '2026-11-14', event: 'Hack Mumbai', country: 'IN', sku: 'PZ-ESP32', name: 'ESP32 dev kit', quantity: 12 },
+      { order_number: 'ORD-10440', sku: 'PZ-IOT-KIT', quantity: 2 },
+      { order_number: 'ORD-10452', order_date: '2026-11-18', event: 'HackIndia Bengaluru', country: 'IN', sku: 'PR-STK-LOGO', name: 'MLH Logo Sticker', quantity: 300 },
+      { order_number: 'ORD-10452', sku: 'GH-OCTO-STK', name: 'GitHub Octocat Stickers', quantity: 200 },
+      { order_number: 'ORD-10452', sku: 'MLH Winner Pin', name: 'MLH Winner Pin', quantity: 10 },
+      { order_number: 'ORD-10452', sku: 'EV-TCLOTH', name: 'Table cloth', quantity: 2 },
+    ], ctx);
+    const ord = (n) => state.orders.find((o) => o.order_number === n).id;
+    recordBatch(state, { type: 'ship', order_id: ord('ORD-10440'), party: 'Hack Mumbai', lines: lines([['PZ-ESP32', 12], ['PZ-IOT-KIT', 2], ['CS-TAPE-48', 4]]) }, ctx);
     recordMovement(state, { item_id: ids['CS-TAPE-48'], type: 'adjust', quantity: 54, note: 'Monthly count' }, ctx);
     for (const sku of ['Cloudflare Sticker', 'Cloudflare Postcard', 'Solana Unruggable Hardware Wallets', 'DigiKey Hardware Lab Box 1',
       'Sharpies (Multiple Colors)', 'MLH 6x9 Letter Envelope', 'GitHub Octocat Stickers', 'Hack Day Flyer', 'MLH Winner Pin', 'Blue Tablecloth']) {
@@ -537,6 +760,8 @@
     recordMovement, recordBatch, reverseMovement, createItem, updateItem, importItems,
     normalizeProduct, findProduct, addProduct, removeProduct, importProducts,
     PERMISSIONS, ROLES, ROLE_PERMS, samePerms,
+    ensureOrders, importOrders, matchSku, setOrderStatus, deleteOrder, orderLineStatus, orderSummaries, ORDER_PROGRESS,
+    ORDER_FIELDS, guessOrderColumns, parseOrderDate, orderRowsFromTable, INDIA,
     parseCSV, rowsFromCSV, toCSV, CSV_TEMPLATE, sampleState,
   };
 });

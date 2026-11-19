@@ -53,6 +53,8 @@
     users: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.5a3.5 3.5 0 010 7M21.5 20a6.5 6.5 0 00-4-6"/>'),
     camera: P('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13.5" r="3.5"/>'),
     tag: P('<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
+    menu: P('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+    orders: P('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>'),
     ship: P('<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'),
     inward: P('<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M3 14v5a2 2 0 002 2h14a2 2 0 002-2v-5"/>'),
     scrap: P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
@@ -134,6 +136,7 @@
     { path: 'dashboard', label: 'Dashboard', icon: 'grid' },
     { path: 'inventory', label: 'Inventory', icon: 'box' },
     { path: 'products', label: 'Products', icon: 'tag' },
+    { path: 'orders', label: 'Orders', icon: 'orders' },
     'sep',
     { path: 'ship', label: 'Packing & shipping', icon: 'ship', perm: 'ship' },
     { path: 'inward', label: 'Inward', icon: 'inward', perm: 'inward' },
@@ -148,6 +151,7 @@
     dashboard: viewDashboard,
     inventory: viewInventory,
     products: viewProducts,
+    orders: viewOrders,
     ship: (v, p, s) => viewBatch(v, p, s, 'ship'),
     inward: (v, p, s) => viewBatch(v, p, s, 'inward'),
     scrap: (v, p, s) => viewBatch(v, p, s, 'scrap'),
@@ -168,6 +172,9 @@
     const my = ++routeSeq;
     const isStale = () => my !== routeSeq;
     $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.path === path));
+    const cur = NAV.find((n) => n.path === path), mc = $('#menu-cur');
+    if (mc) mc.textContent = cur ? cur.label : 'Menu';
+    const sb = $('.sidebar'); if (sb) sb.classList.remove('open');
     const view = $('#view');
     if (!view) return;
     if (ROUTE_PERM[path] && !can(ROUTE_PERM[path])) {
@@ -187,6 +194,7 @@
           ${CFG.LOGO_URL
             ? `<a href="#/dashboard" class="brand brand-img" title="Go to dashboard"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)} – home"><small>Inventory</small></a>`
             : `<a href="#/dashboard" class="brand" title="Go to dashboard"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></a>`}
+          <button type="button" class="menu-btn" id="menu-btn" aria-label="Menu">${ICON.menu}<span id="menu-cur">Menu</span></button>
           <nav class="nav">
             ${NAV.filter((n) => n === 'sep' || !n.perm || can(n.perm)).filter((n, i, arr) => n !== 'sep' || (arr[i - 1] && arr[i - 1] !== 'sep' && arr[i + 1]))
               .map((n) => n === 'sep' ? '<div class="nav-sep"></div>'
@@ -205,6 +213,10 @@
         <main class="main" id="view"></main>
       </div>`;
     $('#me').onclick = openMyAccount;
+    // Phones: the menu button opens the full menu; picking a page closes it.
+    const sb = $('.sidebar');
+    $('#menu-btn').onclick = () => sb.classList.toggle('open');
+    $$('.nav a, .brand', sb).forEach((a) => a.addEventListener('click', () => sb.classList.remove('open')));
     const so = $('#signout');
     if (so) so.onclick = async () => { await store.signOut(); location.hash = ''; renderLogin(); };
     const ds = $('#demo-sample');
@@ -629,8 +641,15 @@
     const it = e.target.closest('[data-open-item]');
     if (it) { e.preventDefault(); e.stopPropagation(); openItem(it.dataset.openItem); return; }
     const pr = e.target.closest('[data-open-product]');
-    if (pr) { e.preventDefault(); e.stopPropagation(); openProduct(pr.dataset.openProduct); }
+    if (pr) { e.preventDefault(); e.stopPropagation(); openProduct(pr.dataset.openProduct); return; }
+    const od = e.target.closest('[data-open-order]');
+    if (od) { e.preventDefault(); e.stopPropagation(); openOrder(od.dataset.openOrder); }
   });
+  // On phones tables turn into cards; each number cell gets its column name as a label.
+  new MutationObserver(() => $$('.table-wrap table').forEach((t) => {
+    const heads = $$('thead th', t).map((th) => th.textContent.trim());
+    $$('tbody tr', t).forEach((tr) => Array.from(tr.children).forEach((td, n) => { if (heads[n] && !td.dataset.label) td.dataset.label = heads[n]; }));
+  })).observe(root, { childList: true, subtree: true });
   const itemLink = (id, name) => `<a href="#" class="name-link" data-open-item="${esc(id)}">${esc(name)}</a>`;
 
   // Details for a product from the list that has never been set up (no stock yet).
@@ -727,7 +746,7 @@
         </form>` : ''}
         <div class="section-title">History</div>
         ${moves.length ? `<div class="card"><ul class="list">${moves.map((m) => `
-          <li><div class="grow"><div class="title" style="font-weight:500">${esc(typeLabel(m.type))}${m.reference ? ` · <span class="mono">${esc(m.reference)}</span>` : ''}${m.party ? ' · ' + esc(m.party) : ''}</div>
+          <li><div class="grow"><div class="title" style="font-weight:500">${esc(typeLabel(m.type))}${m.reference ? ` · ${m.order_id ? orderLink(m.order_id, m.reference) : `<span class="mono">${esc(m.reference)}</span>`}` : ''}${m.party ? ' · ' + esc(m.party) : ''}</div>
             <div class="sub">${fmtDate(m.created_at)}${m.reason && m.type !== 'ship' ? ' · ' + esc(m.reason) : ''}${m.note ? ' · ' + esc(m.note) : ''}${m.created_by_email ? ' · ' + esc(who(m.created_by_email)) : ''}</div></div>
             <div class="num">${signed(m.qty_change)}<div class="sub" style="font-weight:400">bal ${fmtN(m.balance_after)}</div></div></li>`).join('')}</ul></div>`
           : '<div class="empty card">No entries yet. Use Inward to add the first stock.</div>'}
@@ -838,9 +857,12 @@
   const REF_LABEL = { 'Purchase order': 'PO number', 'Return order': 'Return order number', 'Event return': 'Order / event reference', Other: 'Reference' };
 
   async function viewBatch(view, params, isStale, type) {
-    const [stock, recent, products] = await Promise.all([
+    const [stock, recent, products, orders] = await Promise.all([
       store.listStock(), store.listMovements({ type, limit: 200 }), type === 'inward' ? store.listProducts() : Promise.resolve([]),
+      type === 'ship' ? store.listOrders() : Promise.resolve([]),
     ]);
+    const wantOrder = params.get('order');
+    const openOrders = orders.filter((o) => o.id === wantOrder || o.progress === 'open' || o.progress === 'partly_packed');
     if (isStale()) return;
     const cfg = FLOW[type];
     const haveSku = new Set(stock.map((i) => i.sku.toLowerCase()));
@@ -851,6 +873,10 @@
     const lines = []; // { key, item, qty }
 
     const header = type === 'ship' ? `
+        ${orders.length ? `<div class="field"><label for="order-pick">Order from ShipStation</label>
+          <select class="select" id="order-pick"><option value="">None: type the order number below</option>
+          ${openOrders.map((o) => `<option value="${esc(o.id)}">${esc(o.order_number)}${o.event ? ' · ' + esc(o.event) : ''} · ${fmtN(o.shipped)}/${fmtN(o.requested)} packed</option>`).join('')}</select></div>
+          <div class="setup-note order-note" id="order-note"></div>` : ''}
         <div class="field-row">
           <div class="field"><label for="ref">Order number <span class="req">*</span></label><input class="input" id="ref" name="reference" placeholder="e.g. ORD-10452"></div>
           <div class="field"><label for="party">Ship to / event</label><input class="input" id="party" name="party" placeholder="e.g. HackIndia Delhi"></div>
@@ -979,6 +1005,41 @@
 
     addLine(byId.get(params.get('item')) || null);
 
+    // Packing for an imported order: fill in what's still to pack and lock the order number.
+    let orderId = null;
+    const orderSel = $('#order-pick');
+    if (orderSel) {
+      const applyOrder = async () => {
+        orderId = orderSel.value || null;
+        const ref = $('#ref'), party = $('#party'), note = $('#order-note');
+        note.innerHTML = '';
+        if (!orderId) { ref.disabled = false; ref.value = ''; return; }
+        let detail;
+        try { detail = await store.getOrder(orderId); } catch (ex) { toast(ex.message, 'error'); orderSel.value = ''; orderId = null; return; }
+        ref.value = detail.order.order_number; ref.disabled = true;
+        if (!party.value) party.value = detail.order.event || '';
+        lines.length = 0; linesEl.innerHTML = '';
+        const blocked = [];
+        for (const l of detail.lines) {
+          const left = l.quantity - l.shipped;
+          if (left <= 0) continue;
+          const item = l.item_id && byId.get(l.item_id);
+          if (item && !lines.some((x) => x.item === item)) { const ln = { key: ++lineSeq, item, qty: String(left) }; lines.push(ln); renderLine(ln); }
+          else if (!item) blocked.push(l);
+        }
+        if (!lines.length) addLine();
+        updateTotal();
+        if (blocked.length) {
+          note.innerHTML = `<b>Can't pack yet:</b> ${blocked.map((l) => `${esc(l.item_name || l.product_name || l.name || l.sku)} (${l.item_id ? 'archived' : l.product_id ? 'not set up' : 'SKU not matched'})`).join(', ')}.
+            <a href="#" data-open-order="${esc(orderId)}">Open the order</a> to fix it.`;
+        } else if (!detail.lines.some((l) => l.quantity > l.shipped)) {
+          note.innerHTML = 'Everything on this order is already packed. Anything you add now is recorded as extra for this order.';
+        }
+      };
+      orderSel.onchange = applyOrder;
+      if (wantOrder) { orderSel.value = wantOrder; if (orderSel.value) await applyOrder(); }
+    }
+
     form.onsubmit = async (e) => {
       e.preventDefault();
       const err = $('#mv-err'); err.textContent = '';
@@ -986,19 +1047,237 @@
       const used = lines.filter((l) => l.item || String(l.qty).trim());
       const btn = $('button[type=submit]', form); btn.disabled = true;
       try {
+        const reference = orderId ? $('#ref').value : fd.get('reference');
         const created = await store.recordBatch({
-          type, reason: fd.get('reason'), reference: fd.get('reference'), party: fd.get('party'), note: fd.get('note'),
+          type, reason: fd.get('reason'), reference, party: fd.get('party'), note: fd.get('note'), order_id: orderId,
           lines: used.map((l) => ({ item_id: l.item ? l.item.id : null, quantity: l.qty })),
         });
         const units = created.reduce((s, m) => s + Math.abs(m.qty_change), 0);
-        const ref = fd.get('reference') ? `${fd.get('reference')}: ` : '';
+        const ref = reference ? `${reference}: ` : '';
         toast(`${ref}${created.length} item${created.length > 1 ? 's' : ''} ${cfg.verb} (${fmtN(units)} units)`);
         if (params.toString()) location.hash = '#/' + type; else refresh();
+        if (orderId) openOrder(orderId);
       } catch (ex) {
         err.textContent = ex.message; btn.disabled = false;
         err.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
     };
+  }
+
+  // ------------------------------------------------------------ Orders (from ShipStation)
+  const PROGRESS_BADGE = { open: 'low', partly_packed: 'low', packed: 'ok', cancelled: 'plain' };
+  const progressBadge = (o) => `<span class="badge ${PROGRESS_BADGE[o.progress] || 'plain'}">${esc(L.ORDER_PROGRESS[o.progress] || o.progress)}</span>`;
+  const orderLink = (id, num) => `<a href="#" class="name-link mono" data-open-order="${esc(id)}">${esc(num)}</a>`;
+
+  async function viewOrders(view, params, isStale) {
+    const orders = await store.listOrders();
+    if (isStale()) return;
+    const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all'].includes(params.get('show')) ? params.get('show') : 'topack' };
+    const toPack = orders.filter((o) => o.progress === 'open' || o.progress === 'partly_packed').length;
+    view.innerHTML = pageHead('Orders', 'Orders imported from ShipStation. Pack against an order to record exactly which stock went to it.',
+      can('ship') ? `<button class="btn primary" id="imp">${ICON.upload}Import orders</button>` : '') + `
+      <div class="card">
+        <div class="toolbar">
+          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search order number or event…"></div>
+          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button></div>
+          <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
+        </div>
+        <div class="table-wrap"><table class="orders-table">
+          <thead><tr><th>Order</th><th>Date</th><th>Event</th><th class="num">Packed</th><th>Status</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+      </div>`;
+    $('#q').value = f.q;
+    const draw = () => {
+      $$('#show button').forEach((b) => b.classList.toggle('on', b.dataset.v === f.show));
+      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = orders.filter((o) => {
+        if (f.show === 'topack' && !(o.progress === 'open' || o.progress === 'partly_packed')) return false;
+        if (f.show === 'packed' && o.progress !== 'packed') return false;
+        if (f.show === 'cancelled' && o.progress !== 'cancelled') return false;
+        const hay = [o.order_number, o.event, o.country].join(' ').toLowerCase();
+        return terms.every((t) => hay.includes(t));
+      });
+      $('#count').textContent = `${fmtN(rows.length)} order${rows.length === 1 ? '' : 's'}`;
+      $('#rows').innerHTML = rows.length ? rows.slice(0, 500).map((o) => `
+        <tr class="clickable" data-order="${esc(o.id)}">
+          <td><div class="main-line">${orderLink(o.id, o.order_number)}</div><div class="sub-line">${fmtN(o.line_count)} item${o.line_count === 1 ? '' : 's'}${o.unmatched_lines ? ` · <span class="bad">${fmtN(o.unmatched_lines)} to match</span>` : ''}</div></td>
+          <td>${o.order_date ? fmtDay(o.order_date) : '—'}</td>
+          <td class="wrap">${esc(o.event || '—')}</td>
+          <td class="num">${fmtN(o.shipped)} <span class="sub-line" style="display:inline">/ ${fmtN(o.requested)}</span></td>
+          <td>${progressBadge(o)}</td></tr>`).join('') + (rows.length > 500 ? '<tr><td colspan="5"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>' : '')
+        : `<tr><td colspan="5"><div class="empty"><strong>${orders.length ? 'No orders here' : 'No orders yet'}</strong>${orders.length ? 'Try a different filter or search.' : (can('ship') ? 'Export orders from ShipStation as CSV and use Import orders.' : 'Orders appear here once someone imports them from ShipStation.')}</div></td></tr>`;
+      $$('tr[data-order]').forEach((tr) => (tr.onclick = () => openOrder(tr.dataset.order)));
+    };
+    $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
+    $$('#show button').forEach((b) => (b.onclick = () => { f.show = b.dataset.v; draw(); }));
+    if ($('#imp')) $('#imp').onclick = openOrderImport;
+    draw();
+    if (params.get('open')) openOrder(params.get('open'));
+  }
+
+  function openOrderImport() {
+    let table = null;
+    const fieldSel = (fd, headers, map) => `<div class="field"><label>${esc(fd.label)}${fd.required ? ' <span class="req">*</span>' : ''}</label>
+      <select class="select" data-f="${fd.key}"><option value="-1">${fd.required ? 'Choose a column…' : '— Not in the file —'}</option>
+      ${headers.map((h, i) => `<option value="${i}" ${map[fd.key] === i ? 'selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`).join('')}</select></div>`;
+    openModal({
+      title: 'Import orders from ShipStation', submitLabel: 'Import orders',
+      body: `<p class="setup-note">In ShipStation, export orders as a CSV with one row per item. Orders already imported are skipped, so uploading the same file again is safe.
+        Only the order number, date, event, country and items are kept: no names, phone numbers or addresses.</p>
+        <input type="file" id="imp-file" accept=".csv,text/csv" class="input" style="padding:7px;width:100%">
+        <div id="imp-map"></div>`,
+      onMount: (m) => {
+        const host = $('#imp-map', m);
+        const current = () => {
+          const map = {};
+          $$('select[data-f]', host).forEach((s) => (map[s.dataset.f] = +s.value));
+          return map;
+        };
+        const countriesFor = (choice) => (choice === '__india' ? L.INDIA : choice === '' ? [] : [choice]);
+        const preview = () => {
+          const map = current(), cs = $('#imp-country', host);
+          const { rows, otherCountry } = L.orderRowsFromTable(table, map, { countries: cs ? countriesFor(cs.value) : [] });
+          const n = new Set(rows.map((r) => r.order_number.toLowerCase())).size;
+          $('#imp-preview', host).innerHTML = `<b>${fmtN(n)}</b> order${n === 1 ? '' : 's'}, <b>${fmtN(rows.length)}</b> item line${rows.length === 1 ? '' : 's'} will be read${otherCountry ? ` · ${fmtN(otherCountry)} line${otherCountry === 1 ? '' : 's'} for other countries skipped` : ''}.`;
+        };
+        const render = (map) => {
+          const headers = table[0];
+          let country = '';
+          if (map.country >= 0) {
+            const counts = new Map();
+            table.slice(1).forEach((r) => { const v = (r[map.country] || '').trim(); if (v) counts.set(v, (counts.get(v) || 0) + 1); });
+            const values = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+            const hasIndia = values.some(([v]) => L.INDIA.includes(v.toLowerCase()));
+            country = `<div class="field"><label for="imp-country">Which orders?</label><select class="select" id="imp-country">
+              ${hasIndia ? '<option value="__india" selected>India only</option>' : ''}<option value="">All countries</option>
+              ${values.filter(([v]) => !L.INDIA.includes(v.toLowerCase())).map(([v, c]) => `<option value="${esc(v)}">${esc(v)} only (${fmtN(c)} lines)</option>`).join('')}</select></div>`;
+          }
+          host.innerHTML = `<div class="section-title" style="margin-top:16px">Columns in your file</div>
+            <div class="map-grid">${L.ORDER_FIELDS.map((fd) => fieldSel(fd, headers, map)).join('')}</div>
+            ${country}<div class="setup-note" id="imp-preview" style="margin:0"></div>`;
+          $$('select[data-f]', host).forEach((s) => (s.onchange = () => render(current())));
+          const cs = $('#imp-country', host); if (cs) cs.onchange = preview;
+          preview();
+        };
+        $('#imp-file', m).onchange = async (e) => {
+          const file = e.target.files[0];
+          host.innerHTML = ''; table = null;
+          if (!file) return;
+          const t = L.parseCSV(await file.text());
+          if (t.length < 2) { host.innerHTML = '<div class="form-error" style="margin-top:12px">This file has no rows.</div>'; return; }
+          table = t;
+          render(L.guessOrderColumns(t[0]));
+        };
+      },
+      onSubmit: async (fd, m) => {
+        if (!table) throw new Error('Choose the CSV file exported from ShipStation.');
+        const map = {};
+        $$('select[data-f]', m).forEach((s) => (map[s.dataset.f] = +s.value));
+        const missing = L.ORDER_FIELDS.filter((x) => x.required && map[x.key] < 0).map((x) => x.label);
+        if (missing.length) throw new Error(`Choose the column for: ${missing.join(', ')}.`);
+        const cs = $('#imp-country', m);
+        const countries = cs ? (cs.value === '__india' ? L.INDIA : cs.value ? [cs.value] : []) : [];
+        const { rows } = L.orderRowsFromTable(table, map, { countries });
+        if (!rows.length) throw new Error('There are no order lines to import with these choices.');
+        const r = await store.importOrders(rows);
+        toast(r.added
+          ? `Imported ${fmtN(r.added)} order${r.added === 1 ? '' : 's'} (${fmtN(r.lines)} item lines)${r.skipped ? `. ${fmtN(r.skipped)} already imported, skipped.` : ''}`
+          : `Nothing new: all ${fmtN(r.skipped)} order${r.skipped === 1 ? ' was' : 's were'} already imported.`);
+        if (parseHash().path === 'orders') refresh(); else location.hash = '#/orders';
+      },
+    });
+  }
+
+  // Order details: what was asked for vs. what was packed, and the stock entries behind it.
+  async function openOrder(id) {
+    let data;
+    try { data = await store.getOrder(id); } catch (e) { return toast(e.message, 'error'); }
+    const { order: o, lines, movements } = data;
+    const canShip = can('ship'), admin = can('manage_products');
+    const reversed = new Set(movements.filter((m) => m.reverses_id).map((m) => m.reverses_id));
+    lines.forEach((l) => { if (l.product_id && !l.item_id) productIndex.set(l.product_id, { id: l.product_id, sku: l.matched_sku || l.sku, name: l.product_name, source: 'csv' }); });
+    const lineState = (l) => {
+      if (!l.item_id && !l.product_id) return '<span class="badge out">Not matched</span>';
+      if (!l.item_id) return '<span class="badge plain">Not set up</span>';
+      if (l.shipped >= l.quantity) return '<span class="badge ok">Packed</span>';
+      return l.shipped ? '<span class="badge low">Partly packed</span>' : '';
+    };
+    const lineName = (l) => l.item_id ? itemLink(l.item_id, l.item_name)
+      : l.product_id ? `<a href="#" class="name-link" data-open-product="${esc(l.product_id)}">${esc(l.product_name)}</a>`
+      : `<span>${esc(l.name || l.sku)}</span>`;
+    const packable = o.progress === 'open' || o.progress === 'partly_packed';
+    if (closeDrawer) closeDrawer();
+    const ov = document.createElement('div'); ov.className = 'overlay';
+    const d = document.createElement('aside'); d.className = 'drawer';
+    d.innerHTML = `
+      <div class="drawer-head">
+        <div><h2 style="font-size:18px">Order <span class="mono">${esc(o.order_number)}</span></h2>
+          <div style="color:var(--text-3);font-size:13px">${[o.event, o.order_date ? fmtDay(o.order_date) : '', o.country].filter(Boolean).map(esc).join(' · ') || 'Imported from ShipStation'}</div></div>
+        <button class="icon-btn" data-close aria-label="Close">${ICON.x}</button>
+      </div>
+      <div class="drawer-body">
+        <div class="big-stock"><span class="n">${fmtN(o.shipped)}</span><span style="color:var(--text-3)">of ${fmtN(o.requested)} units packed</span><span style="margin-left:auto">${progressBadge(o)}</span></div>
+        <div class="row-actions">
+          ${canShip && packable ? `<a class="btn primary" href="#/ship?order=${encodeURIComponent(o.id)}">${ICON.ship}Pack this order</a>` : ''}
+          ${canShip && o.status === 'open' ? '<button class="btn" id="ord-cancel">Cancel order</button>' : ''}
+          ${canShip && o.status === 'cancelled' ? '<button class="btn" id="ord-reopen">Reopen order</button>' : ''}
+          ${admin && !movements.length ? '<button class="btn danger" id="ord-del">Delete</button>' : ''}
+        </div>
+        ${o.unmatched_lines ? `<div class="setup-note" style="margin-bottom:14px">${fmtN(o.unmatched_lines)} SKU${o.unmatched_lines === 1 ? ' from ShipStation isn\'t' : 's from ShipStation aren\'t'} in our product list.${canShip ? ' Use <b>Match</b> to link each one to our product. The match is remembered for future orders.' : ''}</div>` : ''}
+        <div class="section-title">Items ordered</div>
+        <div class="card"><ul class="list">${lines.map((l) => `
+          <li><div class="grow"><div class="title" style="font-weight:500">${lineName(l)}</div>
+            <div class="sub"><span class="mono">${esc(l.sku)}</span>${l.matched_sku ? ` → <span class="mono">${esc(l.matched_sku)}</span>` : ''} ${lineState(l)}</div>
+            ${canShip && (!l.item_id && !l.product_id || l.matched_sku) ? `<button type="button" class="btn sm" style="margin-top:6px" data-match="${esc(l.sku)}">${l.matched_sku ? 'Change match' : 'Match'}</button>` : ''}</div>
+            <div class="num">${fmtN(l.shipped)} / ${fmtN(l.quantity)}<div class="sub" style="font-weight:400">${esc(l.item_unit || '')}</div></div></li>`).join('')}</ul></div>
+        <div class="section-title">Packed for this order</div>
+        ${movements.length ? `<div class="card"><ul class="list">${movements.map((m) => `
+          <li><div class="grow"><div class="title" style="font-weight:500">${m.item ? itemLink(m.item_id, m.item.name) : ''}${m.type === 'reversal' ? ' · Reversal' : ''}${reversed.has(m.id) ? ' · <span class="sub">reversed</span>' : ''}</div>
+            <div class="sub">${fmtDate(m.created_at)}${m.created_by_email ? ' · ' + esc(who(m.created_by_email)) : ''}${m.note ? ' · ' + esc(m.note) : ''} · #${m.id}</div></div>
+            <div class="num">${signed(m.qty_change)}</div></li>`).join('')}</ul></div>`
+          : '<div class="empty card">Nothing packed for this order yet.</div>'}
+      </div>`;
+    document.body.append(ov, d);
+    const close = () => { ov.remove(); d.remove(); openLayers = openLayers.filter((f) => f !== close); closeDrawer = null; };
+    closeDrawer = close;
+    openLayers.push(close);
+    ov.onclick = close;
+    $('[data-close]', d).onclick = close;
+    $$('a.btn', d).forEach((a) => a.addEventListener('click', close));
+    const after = (msg) => { toast(msg); if (parseHash().path === 'orders') refresh(); openOrder(o.id); };
+    const c = $('#ord-cancel', d);
+    if (c) c.onclick = () => confirmModal(`Cancel order ${o.order_number}?`, movements.length
+      ? 'Stock already packed for it stays recorded. You can reopen it later.' : 'It moves to Cancelled. You can reopen it later.', 'Cancel order', 'out-btn',
+    async () => { await store.setOrderStatus(o.id, 'cancelled'); after('Order cancelled'); });
+    const r = $('#ord-reopen', d);
+    if (r) r.onclick = () => store.setOrderStatus(o.id, 'open').then(() => after('Order reopened'), (e) => toast(e.message, 'error'));
+    const del = $('#ord-del', d);
+    if (del) del.onclick = () => confirmModal(`Delete order ${o.order_number}?`, 'Use this for orders imported by mistake. Importing the file again brings it back.', 'Delete order', 'out-btn',
+      async () => { await store.deleteOrder(o.id); close(); toast('Order deleted'); refresh(); });
+    $$('[data-match]', d).forEach((b) => (b.onclick = () => openMatch(b.dataset.match, () => openOrder(o.id))));
+  }
+
+  // Link a ShipStation SKU to one of our items or products. Remembered for all orders.
+  async function openMatch(externalSku, done) {
+    const [stock, products] = await Promise.all([store.listStock(), store.listProducts()]);
+    const have = new Set(stock.map((i) => i.sku.toLowerCase()));
+    const choices = stock.filter((i) => i.is_active)
+      .concat(products.filter((p) => !have.has(p.sku.toLowerCase())).map((p) => ({ id: 'product:' + p.id, name: p.name, sku: p.sku, kind: '', on_hand: 0, unit: '', _product: p })));
+    let picked = null;
+    openModal({
+      title: 'Match SKU', submitLabel: 'Save match',
+      body: `<p class="setup-note">ShipStation calls this item <b class="mono">${esc(externalSku)}</b>. Which of our products is it? Every order with this SKU will use the match.</p>
+        <div class="field" style="margin-bottom:0"><label>Our product <span class="req">*</span></label><div id="match-pick"></div></div>`,
+      onMount: (m) => mountPicker($('#match-pick', m), () => choices, null, (i) => (picked = i)),
+      onSubmit: async () => {
+        if (!picked) throw new Error('Choose one of our products.');
+        await store.matchSku(externalSku, picked.sku);
+        toast(`${externalSku} matched to ${picked.name}`);
+        if (parseHash().path === 'orders') refresh();
+        if (done) done();
+      },
+    });
   }
 
   // ------------------------------------------------------------ History
@@ -1042,7 +1321,7 @@
           <td>${typeBadge(m.type)}${isRev ? '<div class="sub-line">Reversed</div>' : ''}</td>
           <td class="num">${signed(m.qty_change)}</td>
           <td class="num">${fmtN(m.balance_after)}</td>
-          <td><div class="mono">${esc(m.reference || '')}</div>${m.party ? `<div class="sub-line">${esc(m.party)}</div>` : ''}</td>
+          <td><div class="mono">${m.order_id ? orderLink(m.order_id, m.reference) : esc(m.reference || '')}</div>${m.party ? `<div class="sub-line">${esc(m.party)}</div>` : ''}</td>
           <td class="wrap">${m.type === 'ship' ? '' : esc(m.reason || '')}${m.note ? `<div class="sub-line">${esc(m.note)}</div>` : ''}</td>
           <td style="color:var(--text-3)" title="${esc(m.created_by_email || '')}">${esc(who(m.created_by_email))}</td>
           ${admin ? `<td>${m.type !== 'reversal' && !isRev ? `<button class="btn sm" data-rev="${m.id}">Reverse</button>` : ''}</td>` : ''}

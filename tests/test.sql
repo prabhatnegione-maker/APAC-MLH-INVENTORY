@@ -174,3 +174,58 @@ set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
 set request.jwt.claims = '{"email":"gone@example.com"}';
 select count(*) as deactivated_sees_photos from storage.objects;                                          -- 0
 reset role;
+
+-- ---------- orders (ShipStation import) ----------
+\echo '--- orders'
+set role authenticated;
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+select import_orders('[{"order_number":"A1","sku":"PZ-KB","quantity":1}]');                     -- expect error: viewer can't import
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select import_orders('[
+  {"order_number":"SS-1001","order_date":"2026-11-18","event":"HackIndia","country":"IN","sku":"pz-kb","name":"Keyboard","quantity":"2"},
+  {"order_number":"SS-1001","sku":"PR-STK","quantity":10},
+  {"order_number":"SS-1001","sku":"PZ-KB","quantity":1},
+  {"order_number":"ss-1002","order_date":"2026-11-19","sku":"SHIP Sticker","name":"Sticker (ShipStation name)","quantity":5}
+]') as first_import;                                                                               -- 2 orders, 3 lines (PZ-KB lines added together)
+select import_orders('[{"order_number":"SS-1001","sku":"PZ-KB","quantity":2},{"order_number":"SS-1003","sku":"PZ-KB","quantity":1}]') as reimport;  -- 1 added, 1 skipped
+select import_orders('[{"order_number":"SS-2000","sku":"PZ-KB","quantity":1},{"order_number":"SS-2001","sku":"PZ-KB","quantity":"two"}]');  -- expect error: row 2 qty
+select import_orders('[{"order_number":"SS-2002","sku":"PZ-KB","quantity":0}]');                  -- expect error: qty 0
+select import_orders('[{"order_number":"SS-2003","sku":"","quantity":1}]');                       -- expect error: sku missing
+select import_orders('[{"order_number":"SS-2004","order_date":"31/31/2026","sku":"X","quantity":1}]');  -- expect error: date
+select import_orders('[]');                                                                        -- expect error: empty
+select count(*) as orders_after_bad_imports from orders;                                           -- 3
+select order_number, order_date, event, country, line_count, requested, unmatched_lines, progress from order_summary order by order_number;
+select o.order_number, l.line_no, l.sku, l.quantity, s.item_name from order_lines l join orders o on o.id=l.order_id join order_line_status s on s.id=l.id order by 1,2;
+select match_sku('SHIP Sticker', 'nope');                                                          -- expect error: not in product list
+select match_sku('SHIP Sticker', 'pr-stk');
+select sku, matched_sku, item_name from order_line_status where sku = 'SHIP Sticker';
+select unmatched_lines from order_summary where order_number = 'ss-1002';                          -- 0
+insert into orders (order_number) values ('HACK');                                                 -- expect error: direct write blocked
+\set o1 '(select id from orders where order_number=''SS-1001'')'
+\set o2 '(select id from orders where order_number=''ss-1002'')'
+select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',:kb,'quantity',1)), null, null, null, null, :o1);
+select reference, order_id = :o1 as linked from movements where order_id is not null;
+select progress, shipped from order_summary where order_number = 'SS-1001';                        -- partly_packed, 1
+select record_batch('inward', jsonb_build_array(jsonb_build_object('item_id',:kb,'quantity',1)), 'Purchase order', 'PO-1', null, null, :o1);  -- expect error: inward can't link
+select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',:kb,'quantity',1)), null, null, null, null, gen_random_uuid());     -- expect error: order not found
+select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',:kb,'quantity',2), jsonb_build_object('item_id',:stk,'quantity',10)), null, 'IGNORED', null, null, :o1);
+select progress, shipped, requested from order_summary where order_number = 'SS-1001';             -- packed, 13, 13
+select status from set_order_status(:o2, 'cancelled');
+select progress from order_summary where order_number = 'ss-1002';                                 -- cancelled
+select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',:stk,'quantity',5)), null, null, null, null, :o2);  -- expect error: cancelled
+select status from set_order_status(:o2, 'open');
+select set_order_status(:o2, 'done');                                                              -- expect error: unknown status
+select delete_order(:o2);                                                                          -- expect error: packer isn't admin
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select delete_order(:o1);                                                                          -- expect error: already packed
+select type, qty_change, order_id = :o1 as keeps_order from reverse_movement((select max(id) from movements where order_id = (select id from orders where order_number='SS-1001') and type='ship'));
+select progress, shipped from order_summary where order_number = 'SS-1001';                        -- partly_packed again
+select delete_order(:o2);
+select count(*) as lines_left_for_deleted from order_lines where order_id not in (select id from orders);  -- 0
+set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
+set request.jwt.claims = '{"email":"gone@example.com"}';
+select count(*) as deactivated_sees_orders from order_summary;                                     -- 0
+reset role;
