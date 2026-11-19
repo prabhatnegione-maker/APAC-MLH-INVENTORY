@@ -530,13 +530,19 @@
     const admin = can('manage_products');
     const canSetUp = can('manage_items') || can('inward');
     const bySku = new Map(stock.map((i) => [i.sku.toLowerCase(), i]));
-    const f = { q: '', show: params.get('show') || '' };
-    view.innerHTML = pageHead('Products', 'The master list of products. Set one up (choose its category) the first time you add stock for it.',
+    // Everyone sees products that are set up in inventory. Admins can also list dormant ones
+    // (in the product list but never set up). Dormant products still appear when adding items / inward.
+    const dormantCount = products.filter((p) => !bySku.has(p.sku.toLowerCase())).length;
+    const wanted = params.get('show');
+    const f = { q: '', show: admin && ['new', 'all'].includes(wanted) ? wanted : 'in' };
+    view.innerHTML = pageHead('Products', admin
+      ? 'Products set up in inventory. Dormant products are in the product list but have never been set up.'
+      : 'Products set up in inventory. To add stock for another product from the list, use Inward.',
       `${admin ? `<button class="btn" id="upload">${ICON.upload}Upload list</button>` : ''}${can('add_products') ? `<button class="btn primary" id="add-prod">${ICON.plus}Add product</button>` : ''}`) + `
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search product name or SKU…"></div>
-          <div class="seg" id="show"><button data-v="">All</button><button data-v="new">Not set up</button><button data-v="in">In inventory</button></div>
+          ${admin ? `<div class="seg" id="show"><button data-v="in">In inventory</button><button data-v="new">Dormant (${fmtN(dormantCount)})</button><button data-v="all">All</button></div>` : ''}
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
         </div>
         <div class="table-wrap"><table>
@@ -559,14 +565,14 @@
         const inv = bySku.get(p.sku.toLowerCase());
         return `<tr>
           <td class="wrap"><div class="main-line">${esc(p.name)}</div>${p.name !== p.sku ? `<div class="sub-line mono">${esc(p.sku)}</div>` : ''}</td>
-          <td>${inv ? `<a href="#" data-open="${esc(inv.id)}"><span class="badge ok">In inventory</span></a> <span class="sub-line">${esc(catLabel(inv.category))} · ${fmtN(inv.on_hand)} ${esc(inv.unit)}</span>` : '<span class="badge plain">Not set up</span>'}</td>
+          <td>${inv ? `<a href="#" data-open="${esc(inv.id)}"><span class="badge ok">In inventory</span></a> <span class="sub-line">${esc(catLabel(inv.category))} · ${fmtN(inv.on_hand)} ${esc(inv.unit)}</span>` : '<span class="badge plain">Dormant</span>'}</td>
           <td style="color:var(--text-3)">${p.source === 'csv' ? 'Product list' : esc(who(p.created_by_email) || 'Added by hand')}</td>
           <td style="text-align:right"><div class="row-actions" style="justify-content:flex-end">
             ${inv || !canSetUp ? '' : `<button class="btn sm" data-setup="${esc(p.id)}">Set up</button>`}
             ${admin ? `<button class="btn sm danger" data-del="${esc(p.id)}">Remove</button>` : ''}
           </div></td></tr>`;
       }).join('') + (rows.length > 500 ? `<tr><td colspan="4"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>` : '')
-        : '<tr><td colspan="4"><div class="empty"><strong>No products found</strong>Try a different search.</div></td></tr>';
+        : `<tr><td colspan="4"><div class="empty"><strong>No products found</strong>${f.show === 'in' && !f.q ? 'Nothing is set up in inventory yet. Products get set up the first time stock is added (Add item or Inward).' : 'Try a different search.'}</div></td></tr>`;
       $$('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openItem(a.dataset.open); }));
       $$('[data-setup]').forEach((b) => (b.onclick = async () => {
         const p = products.find((x) => x.id === b.dataset.setup);
@@ -588,7 +594,11 @@
       title: 'Add product', submitLabel: 'Add product',
       body: `<div class="field"><label>Product SKU <span class="req">*</span></label><input class="input mono" name="sku" placeholder="Use the same SKU as the global product list"></div>
         <div class="field" style="margin-bottom:0"><label>Product name</label><input class="input" name="name" placeholder="Defaults to the SKU"></div>`,
-      onSubmit: async (fd) => { const p = await store.addProduct({ sku: fd.get('sku'), name: fd.get('name') }); toast(`Added ${p.name} to the product list`); refresh(); },
+      onSubmit: async (fd) => {
+        const p = await store.addProduct({ sku: fd.get('sku'), name: fd.get('name') });
+        toast(`Added ${p.name} to the product list. It will show here once stock is added for it.`);
+        refresh();
+      },
     });
     const up = $('#upload');
     if (up) up.onclick = () => openModal({

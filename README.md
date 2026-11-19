@@ -13,7 +13,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 
 **Screens**
 - **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, event supplies currently out at events
-- **Products**: the master product list (SKU + name, from the global All_Products list). Pick from it when adding items. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
+- **Products**: shows products that are set up in inventory. Admins can also switch to **Dormant** (in the product list but never set up). The full list (SKU + name, from the global All_Products list) is what people pick from when adding items or recording inward. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
 - **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
 - **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
