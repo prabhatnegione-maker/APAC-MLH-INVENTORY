@@ -49,6 +49,9 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
   background: var(--surface);
   border-right: 1px solid var(--border);
 }
+a.brand { color: var(--text); text-decoration: none; border-radius: var(--radius-sm); transition: opacity .15s; }
+a.brand:hover { opacity: .8; }
+a.brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 20px; font-weight: 650; font-size: 15px; }
 .brand-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--text); display: grid; place-items: center; }
 .brand-img { flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px 10px 22px; }

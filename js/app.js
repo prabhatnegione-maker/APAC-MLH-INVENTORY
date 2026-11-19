@@ -184,8 +184,8 @@
       <div class="app">
         <aside class="sidebar">
           ${CFG.LOGO_URL
-            ? `<div class="brand brand-img"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)}"><small>Inventory</small></div>`
-            : `<div class="brand"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></div>`}
+            ? `<a href="#/dashboard" class="brand brand-img" title="Go to dashboard"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)} – home"><small>Inventory</small></a>`
+            : `<a href="#/dashboard" class="brand" title="Go to dashboard"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></a>`}
           <nav class="nav">
             ${NAV.filter((n) => n === 'sep' || !n.perm || can(n.perm)).filter((n, i, arr) => n !== 'sep' || (arr[i - 1] && arr[i - 1] !== 'sep' && arr[i + 1]))
               .map((n) => n === 'sep' ? '<div class="nav-sep"></div>'
