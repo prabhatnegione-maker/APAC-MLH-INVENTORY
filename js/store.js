@@ -66,6 +66,13 @@
       document.head.appendChild(s);
     });
   }
+  // Accepts a pasted URL with extra bits (e.g. ".../rest/v1/" or the dashboard link) and keeps only the project address.
+  function cleanUrl(raw) {
+    const s = String(raw).trim();
+    const dash = s.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+    if (dash) return `https://${dash[1]}.supabase.co`;
+    try { return new URL(s).origin; } catch (e) { return s; }
+  }
   function check(res) {
     if (res.error) throw new Error(res.error.message || 'Something went wrong talking to the database.');
     return res.data;
@@ -75,7 +82,7 @@
     constructor(cfg) { this.mode = 'live'; this.cfg = cfg; }
     async init() {
       if (!window.supabase) await loadScript(SUPABASE_CDN);
-      this.sb = window.supabase.createClient(this.cfg.SUPABASE_URL, this.cfg.SUPABASE_ANON_KEY);
+      this.sb = window.supabase.createClient(cleanUrl(this.cfg.SUPABASE_URL), this.cfg.SUPABASE_ANON_KEY.trim());
       const { data } = await this.sb.auth.getSession();
       this.user = data.session ? { email: data.session.user.email } : null;
       return this.user;

@@ -160,7 +160,9 @@
     root.innerHTML = `
       <div class="app">
         <aside class="sidebar">
-          <div class="brand"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></div>
+          ${CFG.LOGO_URL
+            ? `<div class="brand brand-img"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)}"><small>Inventory</small></div>`
+            : `<div class="brand"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></div>`}
           <nav class="nav">
             ${NAV.map((n) => n === 'sep' ? '<div class="nav-sep"></div>'
               : `<a href="#/${n.path}" data-path="${n.path}" title="${n.label}">${ICON[n.icon]}<span class="lbl">${n.label}</span></a>`).join('')}
@@ -188,8 +190,8 @@
     const company = CFG.COMPANY_NAME || 'Warehouse';
     root.innerHTML = `
       <div class="login"><form class="card" id="login" novalidate>
-        <div class="brand-mark" style="width:38px;height:38px">${LOGO}</div>
-        <h1>${esc(company)} inventory</h1><p>Sign in with the account your admin created for you.</p>
+        ${CFG.LOGO_URL ? `<img class="login-logo" src="${esc(CFG.LOGO_URL)}" alt="${esc(company)}">` : `<div class="brand-mark" style="width:38px;height:38px">${LOGO}</div>`}
+        <h1>Warehouse inventory</h1><p>Sign in with the account your admin created for you.</p>
         <div class="form-error">${esc(message || '')}</div>
         <div class="field"><label for="em">Email</label><input class="input" id="em" name="email" type="email" autocomplete="username" required></div>
         <div class="field"><label for="pw">Password</label><input class="input" id="pw" name="password" type="password" autocomplete="current-password" required></div>

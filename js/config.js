@@ -10,6 +10,9 @@ window.APP_CONFIG = {
   SUPABASE_URL: 'https://jycrhomjigeyyhfwrklx.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_AzPpR7rI_WXK6a9i0u7evw_Xpnhlk7U',
 
-  // Shown in the sidebar and browser tab.
+  // Shown in the browser tab, and in the sidebar if there is no logo.
   COMPANY_NAME: 'APAC_MLH',
+
+  // Your logo (any image in the assets folder). Leave '' to show the company name instead.
+  LOGO_URL: 'assets/logo.png',
 };

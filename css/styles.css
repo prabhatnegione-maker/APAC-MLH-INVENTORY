@@ -8,9 +8,9 @@
   --text: #111827;
   --text-2: #4b5563;
   --text-3: #8a919c;
-  --accent: #2f54eb;
-  --accent-soft: #eef2ff;
-  --accent-text: #2440c4;
+  --accent: #1853a0;      /* brand blue */
+  --accent-soft: #edf2fa;
+  --accent-text: #1853a0;
   --ok: #0f9d58;
   --ok-soft: #e8f6ee;
   --low: #b45309;
@@ -51,6 +51,10 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 20px; font-weight: 650; font-size: 15px; }
 .brand-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--text); display: grid; place-items: center; }
+.brand-img { flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px 10px 22px; }
+.brand-img img { height: 40px; width: auto; display: block; }
+.brand-img small { letter-spacing: .08em; text-transform: uppercase; font-size: 11px !important; font-weight: 600 !important; }
+.login-logo { height: 44px; width: auto; display: block; }
 .brand small { display: block; font-weight: 450; font-size: 12px; color: var(--text-3); }
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav a {
@@ -154,7 +158,7 @@ tr.muted td .main-line { text-decoration: line-through; }
   transition: border-color .15s, box-shadow .15s;
 }
 textarea.input { height: auto; padding: 10px 12px; resize: vertical; }
-.input:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 84, 235, .15); }
+.input:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(24, 83, 160, .15); }
 .input.big { height: 48px; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .search { position: relative; }
 .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-3); pointer-events: none; }
@@ -273,6 +277,8 @@ tr.row-err td { background: var(--out-soft); }
   .app { grid-template-columns: 1fr; background: none; }
   .sidebar { position: sticky; z-index: 10; height: auto; flex-direction: row; align-items: center; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
   .brand { padding: 0 8px 0 0; }
+  .brand-img { padding: 0 8px 0 0; }
+  .brand-img img { height: 24px; }
   .brand small, .nav-sep, .sidebar-foot .mode-card, .nav a span.lbl-long { display: none; }
   .nav { flex-direction: row; }
   .nav a { padding: 8px; }
