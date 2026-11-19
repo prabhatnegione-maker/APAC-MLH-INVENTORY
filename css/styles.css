@@ -321,6 +321,12 @@ tr.row-err td { background: var(--out-soft); }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, -48%); } }
 .toast { animation-name: fade; }
 
+/* Orders */
+.map-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.order-note:empty { display: none; }
+.order-note { margin: -4px 0 14px; }
+span.bad { color: var(--out); }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .kpis, .cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -373,8 +379,3 @@ tr.row-err td { background: var(--out-soft); }
   .kpi-value { font-size: 22px; }
 }
 
-/* Orders */
-.map-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-.order-note:empty { display: none; }
-.order-note { margin: -4px 0 14px; }
-span.bad { color: var(--out); }
