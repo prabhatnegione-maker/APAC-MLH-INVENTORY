@@ -54,7 +54,7 @@ create unique index movements_one_reversal on public.movements (reverses_id) whe
 
 -- The ledger is append-only.
 create function public.prevent_ledger_changes() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = public as $$
 begin
   raise exception 'Ledger entries cannot be edited or deleted. Use a reversal instead.';
 end $$;
@@ -84,7 +84,7 @@ group by i.id;
 -- Business rules (functions)
 -- ---------------------------------------------------------------------
 create function public._require_user() returns void
-language plpgsql stable as $$
+language plpgsql stable set search_path = public as $$
 begin
   if auth.uid() is null then
     raise exception 'You must be signed in.';
@@ -92,7 +92,7 @@ begin
 end $$;
 
 create function public._balance(p_item_id uuid) returns integer
-language sql stable as $$
+language sql stable set search_path = public as $$
   select coalesce(sum(qty_change), 0)::int from public.movements where item_id = p_item_id;
 $$;
 
