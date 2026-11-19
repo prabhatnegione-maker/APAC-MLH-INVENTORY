@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const L = window.InvLogic;
-  const DEMO_KEY = 'warehouse-inventory-demo-v1';
+  const DEMO_KEY = 'warehouse-inventory-demo-v2';
   const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 
   function filterMovements(list, opts) {
@@ -23,7 +23,8 @@
     constructor() {
       this.mode = 'demo';
       this.user = { email: 'Demo user' };
-      this.ctx = L.defaultCtx('Demo user');
+      this.isAdmin = true; // in demo mode you are the admin
+      this.ctx = L.defaultCtx('Demo user', true);
       try {
         const raw = localStorage.getItem(DEMO_KEY);
         this.state = raw ? JSON.parse(raw) : L.sampleState('Demo user');
@@ -51,6 +52,7 @@
     async createItem(input) { const r = L.createItem(this.state, input, this.ctx); this._save(); return r.item; }
     async updateItem(id, patch) { const r = L.updateItem(this.state, id, patch); this._save(); return r; }
     async recordMovement(input) { const r = L.recordMovement(this.state, input, this.ctx); this._save(); return r; }
+    async recordBatch(input) { const r = L.recordBatch(this.state, input, this.ctx); this._save(); return r; }
     async reverseMovement(id, note) { const r = L.reverseMovement(this.state, id, note, this.ctx); this._save(); return r; }
     async importItems(rows) { const n = L.importItems(this.state, rows, this.ctx); this._save(); return n; }
     resetEmpty() { this.state = L.emptyState(); this._save(); }
@@ -85,15 +87,21 @@
       this.sb = window.supabase.createClient(cleanUrl(this.cfg.SUPABASE_URL), this.cfg.SUPABASE_ANON_KEY.trim());
       const { data } = await this.sb.auth.getSession();
       this.user = data.session ? { email: data.session.user.email } : null;
+      if (this.user) await this._loadRole();
       return this.user;
+    }
+    async _loadRole() {
+      const { data, error } = await this.sb.rpc('is_admin');
+      this.isAdmin = !error && data === true;
     }
     async signIn(email, password) {
       const { data, error } = await this.sb.auth.signInWithPassword({ email, password });
       if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Wrong email or password.' : error.message);
       this.user = { email: data.user.email };
+      await this._loadRole();
       return this.user;
     }
-    async signOut() { await this.sb.auth.signOut(); this.user = null; }
+    async signOut() { await this.sb.auth.signOut(); this.user = null; this.isAdmin = false; }
     async listStock() {
       return check(await this.sb.from('stock_levels').select('*').order('name'));
     }
@@ -115,13 +123,13 @@
       const d = L.normalizeItem(input);
       const opening = L.normalizeOpening(input.opening_qty);
       return check(await this.sb.rpc('create_item', {
-        p_sku: d.sku, p_name: d.name, p_category: d.category, p_model_number: d.model_number,
+        p_sku: d.sku, p_name: d.name, p_category: d.category, p_kind: d.kind, p_model_number: d.model_number,
         p_unit: d.unit, p_reorder_level: d.reorder_level, p_notes: d.notes, p_opening_qty: opening,
       }));
     }
     async updateItem(id, patch) {
       const d = L.normalizeItem({ sku: 'x', ...patch });
-      const body = { name: d.name, category: d.category, model_number: d.model_number, unit: d.unit, reorder_level: d.reorder_level, notes: d.notes };
+      const body = { name: d.name, category: d.category, kind: d.kind, model_number: d.model_number, unit: d.unit, reorder_level: d.reorder_level, notes: d.notes };
       if ('is_active' in patch) body.is_active = !!patch.is_active;
       return check(await this.sb.from('items').update(body).eq('id', id).select().single());
     }
@@ -130,6 +138,19 @@
       return check(await this.sb.rpc('record_movement', {
         p_item_id: input.item_id, p_type: input.type, p_quantity: qty,
         p_reason: input.reason || null, p_reference: input.reference || null, p_note: input.note || null,
+      }));
+    }
+    async recordBatch(input) {
+      L.validateHeader(input.type, input);
+      const lines = (input.lines || []).map((l, i) => {
+        if (!l.item_id) throw new Error(`Line ${i + 1}: please choose an item.`);
+        let q;
+        try { q = L.wholeNumber(l.quantity, 'Quantity'); } catch (e) { throw new Error(`Line ${i + 1}: ${e.message}`); }
+        return { item_id: l.item_id, quantity: q };
+      });
+      return check(await this.sb.rpc('record_batch', {
+        p_type: input.type, p_lines: lines, p_reason: input.reason || null,
+        p_reference: input.reference || null, p_party: input.party || null, p_note: input.note || null,
       }));
     }
     async reverseMovement(id, note) {

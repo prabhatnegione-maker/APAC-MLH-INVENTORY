@@ -1,16 +1,27 @@
 # Warehouse Inventory
 
-A simple web dashboard to track warehouse stock across three categories: **Devices** (keyboards, IoT kits, dev kits, hardware wallets…), **Print material** and **Consumables**.
+A simple web dashboard to run the warehouse: what's on the shelves, what goes out in orders, what comes back, and what gets scrapped.
 
-- **Dashboard**: totals, low-stock and out-of-stock alerts, today's activity, recent entries
-- **Inventory**: every item with its current stock, searchable and filterable, exportable to CSV
-- **Stock out**: pick item, quantity, reason and order number. Shows "available now" and "after this entry" before you save
-- **Stock in**: deliveries, returns, transfers, with PO/invoice number
-- **History**: every entry ever made, with who made it and when. Filter, export, and **Reverse** mistakes
-- **Import items**: set up day-0 stock for all items at once from a spreadsheet
+**Categories and kinds**: every item has a category and a kind:
+
+| Category | Kinds |
+|---|---|
+| Partner prizes | Keyboards, IoT kits, Dev kits, Hardware wallets, … (free text) |
+| Print material | **Stickers, Postcards, Flyers** (must be one of these) |
+| Consumables | Tapes, Cutters, Zipper bags, … (stationery, free text) |
+| Event supplies | Table cloths, Banners, Standees, Hardware lab (things that come back after events) |
+
+**Screens**
+- **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, event supplies currently out at events
+- **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
+- **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it
+- **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
+- **Scrap**: write off outdated / damaged material, tracked separately from shipments
+- **History**: every entry, who made it and when. **Only admins can reverse entries.**
+- **Import items**: set up day-0 stock from a spreadsheet
 - **Physical count**: open any item → "Correct stock after a physical count"
 
-Works on desktop and phone. No build step: it's plain HTML, CSS and JavaScript.
+Works on desktop and phone. No build step: plain HTML, CSS and JavaScript.
 
 ---
 
@@ -21,24 +32,30 @@ Nobody ever types the stock number directly. Every change is saved as an **entry
 | Entry type | When it's used | Effect |
 |---|---|---|
 | Opening stock | Day 0, when the item is added | + |
-| Stock in | Delivery, customer return, transfer | + |
-| Stock out | Order, internal use, sample, damage… | − |
+| Inward | Purchase order, return order, event return | + |
+| Packed & shipped | Material picked for an order or event | − |
+| Scrapped | Outdated, damaged, expired or lost material | − |
 | Count adjustment | After a physical count | ± the difference |
-| Reversal | Undoing a wrong entry | opposite of the original |
+| Reversal | Undoing a wrong entry (admins only) | opposite of the original |
 
-**Stock on hand = the total of all entries for that item.** Each entry also stores the balance right after it, so you can see the running balance in History.
+**Stock on hand = the total of all entries for that item.** For event supplies the app also shows **out at events** = units shipped − units returned.
 
 Rules that are always enforced, by the database itself, not just the screen:
 
-1. Stock can **never go below zero**. A stock-out bigger than what's available is refused with a clear message.
-2. A stock-out needs a **reason**. A **Customer order** also needs an **order number**.
-3. Entries **can't be edited or deleted**, even by an admin through the database. Mistakes are fixed with **Reverse**, so the history stays honest.
-4. Opening stock can only be set **once** per item. After that, use Stock in or a count adjustment.
-5. Two people can't take the last unit at the same time: the item is locked while an entry is saved.
-6. Imports are **all-or-nothing**. If one row is wrong, nothing is imported and you're told which row to fix.
-7. Item codes (SKU) are unique and permanent. Items are **archived**, never deleted, so history stays intact.
+1. Stock can **never go below zero**. Shipping or scrapping more than is available is refused.
+2. Packing & shipping needs an **order number**. Purchase and return orders need their **order number**. Scrapping needs a **reason**.
+3. A multi-item entry is **all-or-nothing**: if one line fails, nothing in that order is saved.
+4. **Event return** only accepts event supplies.
+5. Entries **can't be edited or deleted**. Mistakes are fixed with **Reverse**, which **only admins** can do.
+6. Opening stock can only be set **once** per item.
+7. Two people can't take the last unit at the same time: the item is locked while an entry is saved.
+8. Imports are **all-or-nothing**, and item codes (SKU) are unique and permanent. Items are archived, never deleted.
 
-An item is **Low stock** when its stock is at or below its *reorder level*, and **Out of stock** at 0.
+**Admins**: admins are listed in the `admins` table in Supabase. To add one, run this in Supabase → SQL Editor:
+```sql
+insert into public.admins (user_id) select id from auth.users where email = 'name@example.com';
+```
+To remove one: `delete from public.admins where user_id = (select id from auth.users where email = 'name@example.com');`
 
 ---
 
@@ -56,7 +73,7 @@ You'll use **Supabase**, which is free. It stores the data and handles logins.
    - Name: `warehouse-inventory`
    - Region: the one closest to you (e.g. *Mumbai* for India)
    - Set a database password and keep it somewhere safe.
-2. When the project is ready, open **SQL Editor** (left menu) → **New query**.
+2. When the project is ready, open **SQL Editor** (left menu) → **New query**. (Upgrading an existing project instead? Run the files in `supabase/migrations/` in order rather than `schema.sql`.)
    Open `supabase/schema.sql` from this folder in Notepad or TextEdit, copy **everything**, paste it in, and click **Run**.
    You should see *"Success. No rows returned."* Only run this once.
 3. **Stop strangers from signing up:** go to **Authentication → Sign In / Providers** (may be under *Settings* in some versions) and turn **off** "Allow new users to sign up".
@@ -96,9 +113,11 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 
 ## Daily use (for the person entering stock)
 
-- **Something leaves the warehouse** → **Stock out** → search the item → quantity → reason → order number → **Record stock out**.
-- **Something arrives** → **Stock in** → item → quantity → PO / invoice number (optional) → **Record stock in**.
-- **Entered something wrong?** → **History** → find the entry → **Reverse** → write why → then enter it again correctly.
+- **Packing an order** → **Packing & shipping** → order number → ship to / event → add each item and quantity (press Enter for the next line) → **Pack & ship**.
+- **Material arrives** → **Inward** → source (Purchase order / Return order / Event return) → its number → items → **Record inward**.
+- **Event supplies come back** → **Inward** → source **Event return** (or open the item and click **Record return**).
+- **Throwing out old material** → **Scrap** → reason (Outdated, Damaged…) → items → **Scrap material**.
+- **Entered something wrong?** → ask an admin. They open **History**, find the entry, click **Reverse** and write why. Then enter it again correctly.
 - **Did a physical count?** → **Inventory** → click the item → type the counted quantity under *Correct stock after a physical count* → **Save count**.
 - **New product?** → **Inventory** → **Add item**, with its current stock as the opening stock.
 
@@ -110,7 +129,8 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 2. Open it in Excel or Google Sheets and fill one row per item:
    - `sku`: short unique code, e.g. `KB-K120`
    - `name`: e.g. `Mechanical keyboard`
-   - `category`: `Devices`, `Print material` or `Consumables`
+   - `category`: `Partner prizes`, `Print material`, `Consumables` or `Event supplies`
+   - `kind`: e.g. `Stickers` / `Postcards` / `Flyers` for print, `Keyboards`, `Tapes`, `Banners`…
    - `model_number`, `unit` (pcs, box, roll…), `reorder_level`, `notes`: optional
    - `opening_qty`: how many you have today
 3. Save as **CSV** (Excel: *File → Save As → CSV UTF-8*; Google Sheets: *File → Download → CSV*).
@@ -123,9 +143,9 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 | What | Where |
 |---|---|
 | Company name, database keys | `js/config.js` |
-| Stock-out / stock-in reasons, units | `js/logic.js` (top of file: `OUT_REASONS`, `IN_REASONS`, `UNITS`). Keep `Customer order` spelled exactly, because the order-number rule depends on it. |
+| Kinds, inward sources, scrap reasons, units | `js/logic.js` (top of file: `KINDS`, `INWARD_SOURCES`, `SCRAP_REASONS`, `UNITS`). Print kinds and inward sources are also checked in the database (`supabase/schema.sql`), so change them in both places. |
 | Colours | `css/styles.css` (top of file: `--accent`, etc.) |
-| Add a 4th category | `js/logic.js` (`CATEGORIES`) **and** in Supabase run: `alter table items drop constraint items_category_check, add constraint items_category_check check (category in ('devices','print','consumables','your_new_one'));` and update the same list inside `create_item` in `schema.sql`. Ask for help with this one. |
+| Add another category | `js/logic.js` (`CATEGORIES`, `KINDS`) **and** the `items_category_check` constraint and `create_item` function in the database. Ask for help with this one. |
 
 **Backups:** use **Export** on the Inventory and History pages any time to download CSVs. Supabase also keeps its own backups.
 
@@ -148,6 +168,6 @@ tests/                automated checks of the rules (for developers)
 
 - **Roles**: e.g. a "viewer" login that can see stock but not change it
 - **Low-stock alerts** by email or Slack each morning
-- **Barcode / QR scanning** on the Stock out screen using a phone camera
+- **Barcode / QR scanning** on the Packing & shipping screen using a phone camera
 - **Multiple warehouses / locations**
 - **Suppliers and cost price**, for stock value reports

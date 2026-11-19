@@ -50,9 +50,13 @@
     plus: P('<path d="M12 5v14M5 12h14"/>'),
     x: P('<path d="M6 6l12 12M18 6L6 18"/>'),
     logout: P('<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H3"/>'),
-    devices: P('<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
-    print: P('<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
-    consumables: P('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'),
+    ship: P('<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'),
+    inward: P('<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M3 14v5a2 2 0 002 2h14a2 2 0 002-2v-5"/>'),
+    scrap: P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
+    cat_prizes: P('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-4.5-5.5-2S9.5 8 12 8zm0 0c1.5-3 5-4.5 5.5-2S14.5 8 12 8z"/>'),
+    cat_print: P('<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
+    cat_consumables: P('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/>'),
+    cat_event_supplies: P('<path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/>'),
   };
   const LOGO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M5 8.5l7-4 7 4v7l-7 4-7-4z"/><path d="M5 8.5l7 4 7-4M12 12.5v7"/></svg>';
 
@@ -122,8 +126,9 @@
     { path: 'dashboard', label: 'Dashboard', icon: 'grid' },
     { path: 'inventory', label: 'Inventory', icon: 'box' },
     'sep',
-    { path: 'out', label: 'Stock out', icon: 'out' },
-    { path: 'in', label: 'Stock in', icon: 'in' },
+    { path: 'ship', label: 'Packing & shipping', icon: 'ship' },
+    { path: 'inward', label: 'Inward', icon: 'inward' },
+    { path: 'scrap', label: 'Scrap', icon: 'scrap' },
     'sep',
     { path: 'history', label: 'History', icon: 'history' },
     { path: 'import', label: 'Import items', icon: 'upload' },
@@ -131,15 +136,17 @@
   const ROUTES = {
     dashboard: viewDashboard,
     inventory: viewInventory,
-    out: (v, p, s) => viewMovement(v, p, s, 'out'),
-    in: (v, p, s) => viewMovement(v, p, s, 'in'),
+    ship: (v, p, s) => viewBatch(v, p, s, 'ship'),
+    inward: (v, p, s) => viewBatch(v, p, s, 'inward'),
+    scrap: (v, p, s) => viewBatch(v, p, s, 'scrap'),
     history: viewHistory,
     import: viewImport,
   };
 
   function parseHash() {
     const h = location.hash.replace(/^#\/?/, '');
-    const [path, qs] = h.split('?');
+    let [path, qs] = h.split('?');
+    path = { out: 'ship', in: 'inward' }[path] || path; // old links
     return { path: ROUTES[path] ? path : 'dashboard', params: new URLSearchParams(qs || '') };
   }
 
@@ -172,7 +179,7 @@
               <div class="mode-card"><strong>Demo mode</strong>Data is saved in this browser only. Connect Supabase to share it with your team.
                 <div class="row-actions"><button class="btn sm" id="demo-sample">Reset sample</button><button class="btn sm" id="demo-empty">Start empty</button></div>
               </div>` : ''}
-            <div class="user-row"><span title="${esc(user.email)}">${esc(user.email)}</span>
+            <div class="user-row"><span title="${esc(user.email)}">${esc(user.email)}${store.isAdmin ? ' <span class="badge plain role" style="margin-left:4px">Admin</span>' : ''}</span>
               ${store.mode === 'live' ? `<button class="icon-btn" id="signout" title="Sign out">${ICON.logout}</button>` : ''}</div>
           </div>
         </aside>
@@ -220,10 +227,12 @@
     const low = active.filter((i) => i.status === 'low');
     const out = active.filter((i) => i.status === 'out');
     const sumType = (t) => today.filter((m) => m.type === t).reduce((s, m) => s + Math.abs(m.qty_change), 0);
+    const orders = new Set(today.filter((m) => m.type === 'ship').map((m) => m.reference)).size;
     const attention = active.filter((i) => i.status !== 'ok')
       .sort((a, b) => (a.status === b.status ? a.on_hand - b.on_hand : a.status === 'out' ? -1 : 1));
+    const atEvents = active.filter((i) => i.out_at_events > 0);
 
-    const actions = `<a class="btn" href="#/in">${ICON.in}Stock in</a><a class="btn primary" href="#/out">${ICON.out}Stock out</a>`;
+    const actions = `<a class="btn" href="#/inward">${ICON.inward}Inward</a><a class="btn primary" href="#/ship">${ICON.ship}Pack & ship</a>`;
 
     if (!active.length) {
       view.innerHTML = pageHead('Dashboard', 'Overview of stock across the warehouse', actions) + `
@@ -239,7 +248,10 @@
 
     const cats = Object.keys(L.CATEGORIES).map((c) => {
       const its = active.filter((i) => i.category === c);
-      return { c, items: its.length, units: its.reduce((s, i) => s + i.on_hand, 0), flags: its.filter((i) => i.status !== 'ok').length };
+      return {
+        c, items: its.length, units: its.reduce((s, i) => s + i.on_hand, 0),
+        flags: its.filter((i) => i.status !== 'ok').length, away: its.reduce((s, i) => s + (i.out_at_events || 0), 0),
+      };
     });
 
     view.innerHTML = pageHead('Dashboard', 'Overview of stock across the warehouse', actions) + `
@@ -250,16 +262,19 @@
         <div class="card kpi ${out.length ? 'bad' : ''}"><div class="kpi-label">Out of stock</div><div class="kpi-value">${fmtN(out.length)}</div><div class="kpi-sub">items at zero</div></div>
       </div>
       <div class="card today-strip"><span>Today</span>
-        <span><b>${fmtN(today.length)}</b> entries</span>
-        <span><b>${fmtN(sumType('out'))}</b> units out</span>
-        <span><b>${fmtN(sumType('in'))}</b> units in</span>
+        <span><b>${fmtN(orders)}</b> orders packed</span>
+        <span><b>${fmtN(sumType('ship'))}</b> units shipped</span>
+        <span><b>${fmtN(sumType('inward'))}</b> units inward</span>
+        <span><b>${fmtN(sumType('scrap'))}</b> units scrapped</span>
       </div>
       <div class="grid cats">
         ${cats.map((c) => `
           <a class="card cat" href="#/inventory?cat=${c.c}">
-            <div class="cat-icon">${ICON[c.c]}</div>
+            <div class="cat-icon">${ICON['cat_' + c.c]}</div>
             <div><div class="cat-name" style="color:var(--text)">${esc(catLabel(c.c))}</div>
-            <div class="cat-meta">${fmtN(c.items)} items · ${fmtN(c.units)} units${c.flags ? ` · <span style="color:var(--low)">${c.flags} need attention</span>` : ''}</div></div>
+            <div class="cat-meta">${fmtN(c.items)} items · ${fmtN(c.units)} units</div>
+            ${c.away ? `<div class="cat-meta" style="color:var(--accent-text)">${fmtN(c.away)} out at events</div>` : ''}
+            ${c.flags ? `<div class="cat-meta" style="color:var(--low)">${c.flags} need attention</div>` : ''}</div>
           </a>`).join('')}
       </div>
       <div class="grid two">
@@ -267,16 +282,23 @@
           <div class="card-head"><h2>Needs attention</h2><a href="#/inventory?status=attention">View all</a></div>
           ${attention.length ? `<ul class="list">${attention.slice(0, 7).map((i) => `
             <li class="clickable" data-item="${esc(i.id)}">
-              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.sku)} · reorder at ${fmtN(i.reorder_level)}</div></div>
+              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.sku)} · ${esc(i.kind)} · reorder at ${fmtN(i.reorder_level)}</div></div>
               <div class="num">${fmtN(i.on_hand)} <span class="sub">${esc(i.unit)}</span></div>${statusBadge(i)}
             </li>`).join('')}</ul>` : '<div class="empty"><strong>All good</strong>Every item is above its reorder level.</div>'}
+          ${atEvents.length ? `
+          <div class="card-head" style="border-top:1px solid var(--border)"><h2>Out at events</h2><a href="#/inventory?cat=event_supplies">View all</a></div>
+          <ul class="list">${atEvents.slice(0, 5).map((i) => `
+            <li class="clickable" data-item="${esc(i.id)}">
+              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.kind)} · ${fmtN(i.on_hand)} in the warehouse</div></div>
+              <div class="num">${fmtN(i.out_at_events)} <span class="sub">${esc(i.unit)} out</span></div>
+            </li>`).join('')}</ul>` : ''}
         </div>
         <div class="card">
           <div class="card-head"><h2>Recent activity</h2><a href="#/history">View all</a></div>
           ${recent.length ? `<ul class="list">${recent.map((m) => `
             <li class="clickable" data-item="${esc(m.item_id)}">
               <div class="grow"><div class="title">${esc(m.item ? m.item.name : 'Unknown item')}</div>
-              <div class="sub">${esc(typeLabel(m.type))}${m.reference ? ' · ' + esc(m.reference) : ''}${m.reason && m.type !== 'reversal' ? ' · ' + esc(m.reason) : ''} · ${fmtRel(m.created_at)}</div></div>
+              <div class="sub">${esc(typeLabel(m.type))}${m.reference ? ' · ' + esc(m.reference) : ''}${m.party ? ' · ' + esc(m.party) : ''}${m.reason && !['reversal', 'ship'].includes(m.type) ? ' · ' + esc(m.reason) : ''} · ${fmtRel(m.created_at)}</div></div>
               <div class="num">${signed(m.qty_change)}</div>
             </li>`).join('')}</ul>` : '<div class="empty">No activity yet.</div>'}
         </div>
@@ -288,19 +310,21 @@
   async function viewInventory(view, params, isStale) {
     const stock = await store.listStock();
     if (isStale()) return;
-    const f = { q: '', cat: params.get('cat') || '', status: params.get('status') || '', archived: false };
+    const f = { q: '', cat: params.get('cat') || '', kind: '', status: params.get('status') || '', archived: false };
 
     view.innerHTML = pageHead('Inventory', 'Every item and how many are on hand right now',
       `<a class="btn" href="#/import">${ICON.upload}Import</a><button class="btn primary" id="add-item">${ICON.plus}Add item</button>`) + `
       <div class="card">
         <div class="toolbar">
-          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search name, code or model…"></div>
+          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search name, code, kind or model…"></div>
           <div class="seg" id="cat">
             <button data-v="">All</button>${Object.entries(L.CATEGORIES).map(([k, v]) => `<button data-v="${k}">${esc(v)}</button>`).join('')}
           </div>
+          <select class="select" id="kind"></select>
           <select class="select" id="status">
             <option value="">All statuses</option><option value="attention">Needs attention</option>
             <option value="low">Low stock</option><option value="out">Out of stock</option><option value="ok">In stock</option>
+            <option value="away">Out at events</option>
           </select>
           <label class="check"><input type="checkbox" id="arch"> Show archived</label>
           <span class="spacer"></span>
@@ -314,14 +338,21 @@
       </div>`;
 
     $('#status').value = f.status;
+    const kindOptions = () => {
+      const kinds = [...new Set(stock.filter((i) => !f.cat || i.category === f.cat).map((i) => i.kind))].sort();
+      if (!kinds.includes(f.kind)) f.kind = '';
+      $('#kind').innerHTML = `<option value="">All kinds</option>${kinds.map((k) => `<option ${k === f.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}`;
+    };
     const filtered = () => {
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       return stock.filter((i) => {
         if (!f.archived && !i.is_active) return false;
         if (f.cat && i.category !== f.cat) return false;
+        if (f.kind && i.kind !== f.kind) return false;
         if (f.status === 'attention' && (i.status === 'ok' || !i.is_active)) return false;
         if (['low', 'out', 'ok'].includes(f.status) && i.status !== f.status) return false;
-        const hay = [i.name, i.sku, i.model_number, i.notes].join(' ').toLowerCase();
+        if (f.status === 'away' && !(i.out_at_events > 0)) return false;
+        const hay = [i.name, i.sku, i.kind, i.model_number, i.notes].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
       });
     };
@@ -332,8 +363,8 @@
       $('#rows').innerHTML = rows.length ? rows.map((i) => `
         <tr class="clickable" data-id="${esc(i.id)}">
           <td><div class="main-line">${esc(i.name)}</div><div class="sub-line"><span class="mono">${esc(i.sku)}</span>${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></td>
-          <td>${esc(catLabel(i.category))}</td>
-          <td class="num"><b>${fmtN(i.on_hand)}</b> <span class="sub-line">${esc(i.unit)}</span></td>
+          <td><div>${esc(catLabel(i.category))}</div><div class="sub-line">${esc(i.kind)}</div></td>
+          <td class="num"><b>${fmtN(i.on_hand)}</b> <span class="sub-line">${esc(i.unit)}</span>${i.out_at_events ? `<div class="sub-line" style="color:var(--accent-text)">+${fmtN(i.out_at_events)} at events</div>` : ''}</td>
           <td class="num">${fmtN(i.reorder_level)}</td>
           <td>${statusBadge(i)}</td>
           <td style="color:var(--text-3)">${fmtRel(i.last_movement_at)}</td>
@@ -342,19 +373,33 @@
     };
 
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
-    $$('#cat button').forEach((b) => (b.onclick = () => { f.cat = b.dataset.v; draw(); }));
+    $$('#cat button').forEach((b) => (b.onclick = () => { f.cat = b.dataset.v; kindOptions(); draw(); }));
+    $('#kind').onchange = (e) => { f.kind = e.target.value; draw(); };
     $('#status').onchange = (e) => { f.status = e.target.value; draw(); };
     $('#arch').onchange = (e) => { f.archived = e.target.checked; draw(); };
-    $('#add-item').onclick = () => openItemForm();
+    $('#add-item').onclick = () => openItemForm(f.cat);
     $('#export').onclick = () => download(`inventory-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
       { label: 'Item code', value: 'sku' }, { label: 'Name', value: 'name' },
-      { label: 'Category', value: (i) => catLabel(i.category) }, { label: 'Model number', value: 'model_number' },
-      { label: 'Unit', value: 'unit' }, { label: 'On hand', value: 'on_hand' }, { label: 'Reorder level', value: 'reorder_level' },
+      { label: 'Category', value: (i) => catLabel(i.category) }, { label: 'Kind', value: 'kind' }, { label: 'Model number', value: 'model_number' },
+      { label: 'Unit', value: 'unit' }, { label: 'On hand', value: 'on_hand' }, { label: 'Out at events', value: 'out_at_events' },
+      { label: 'Reorder level', value: 'reorder_level' },
       { label: 'Status', value: (i) => i.is_active ? STATUS_LABEL[i.status] : 'Archived' },
       { label: 'Last activity', value: (i) => i.last_movement_at ? fmtDate(i.last_movement_at) : '' },
     ]));
+    kindOptions();
     draw();
     if (params.get('add')) { history.replaceState(null, '', '#/inventory'); openItemForm(); }
+  }
+
+  function kindField(category, value) {
+    const list = L.KINDS[category] || [];
+    if (!category) return `<label>Kind <span class="req">*</span></label><select class="select" name="kind" disabled><option>Choose a category first</option></select>`;
+    if (L.STRICT_KIND_CATEGORIES.includes(category)) {
+      return `<label>Kind <span class="req">*</span></label><select class="select" name="kind">
+        ${value && list.includes(value) ? '' : '<option value="">Choose…</option>'}${list.map((k) => `<option ${k === value ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
+    }
+    return `<label>Kind <span class="req">*</span></label><input class="input" name="kind" list="kinds-${category}" value="${esc(value || '')}" placeholder="e.g. ${esc(list.slice(0, 2).join(', '))}">
+      <datalist id="kinds-${category}">${list.map((k) => `<option value="${esc(k)}">`).join('')}</datalist>`;
   }
 
   function itemFields(i, isNew) {
@@ -363,14 +408,17 @@
     return `
       <div class="field-row">
         <div class="field"><label>Item code (SKU) ${isNew ? '<span class="req">*</span>' : ''}</label>
-          <input class="input mono" name="sku" value="${esc(i.sku)}" ${isNew ? '' : 'disabled'} placeholder="e.g. KB-K120">
+          <input class="input mono" name="sku" value="${esc(i.sku)}" ${isNew ? '' : 'disabled'} placeholder="e.g. PR-STK-LOGO">
           ${isNew ? '<span class="hint">A short unique code. Cannot be changed later.</span>' : ''}</div>
         <div class="field"><label>Category <span class="req">*</span></label>
-          <select class="select" name="category">${isNew && !i.category ? '<option value="">Choose…</option>' : ''}${Object.entries(L.CATEGORIES).map(([k, v]) => opt(k, v, i.category === k)).join('')}</select></div>
+          <select class="select" name="category">${!i.category ? '<option value="">Choose…</option>' : ''}${Object.entries(L.CATEGORIES).map(([k, v]) => opt(k, v, i.category === k)).join('')}</select></div>
       </div>
-      <div class="field"><label>Item name <span class="req">*</span></label><input class="input" name="name" value="${esc(i.name)}" placeholder="e.g. Mechanical keyboard"></div>
       <div class="field-row">
-        <div class="field"><label>Model number</label><input class="input" name="model_number" value="${esc(i.model_number)}" placeholder="Optional"></div>
+        <div class="field" id="kind-field">${kindField(i.category, i.kind)}</div>
+        <div class="field"><label>Item name <span class="req">*</span></label><input class="input" name="name" value="${esc(i.name)}" placeholder="e.g. MLH logo sticker"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>Model / size</label><input class="input" name="model_number" value="${esc(i.model_number)}" placeholder="Optional"></div>
         <div class="field"><label>Unit</label><input class="input" name="unit" list="units" value="${esc(i.unit || 'pcs')}">
           <datalist id="units">${L.UNITS.map((u) => `<option value="${u}">`).join('')}</datalist></div>
       </div>
@@ -381,9 +429,19 @@
       <div class="field" style="margin-bottom:0"><label>Notes</label><input class="input" name="notes" value="${esc(i.notes)}" placeholder="Optional"></div>`;
   }
 
-  function openItemForm() {
+  // Swap the Kind field when the category changes.
+  function wireKind(form) {
+    const cat = $('select[name=category]', form);
+    cat.addEventListener('change', () => {
+      const cur = $('[name=kind]', form);
+      $('#kind-field', form).innerHTML = kindField(cat.value, cur && !cur.disabled ? cur.value : '');
+    });
+  }
+
+  function openItemForm(category) {
     openModal({
-      title: 'Add item', body: itemFields(null, true), submitLabel: 'Add item',
+      title: 'Add item', body: itemFields(category ? { category } : null, true), submitLabel: 'Add item',
+      onMount: wireKind,
       onSubmit: async (fd) => {
         const item = await store.createItem(Object.fromEntries(fd));
         toast(`Added ${item.name}`);
@@ -401,15 +459,18 @@
     if (closeDrawer) closeDrawer();
     const ov = document.createElement('div'); ov.className = 'overlay';
     const d = document.createElement('aside'); d.className = 'drawer';
+    const q = encodeURIComponent(i.id);
     d.innerHTML = `
       <div class="drawer-head">
-        <div><h2 style="font-size:18px">${esc(i.name)}</h2><div style="color:var(--text-3);font-size:13px"><span class="mono">${esc(i.sku)}</span>${i.model_number ? ' · ' + esc(i.model_number) : ''} · ${esc(catLabel(i.category))}</div></div>
+        <div><h2 style="font-size:18px">${esc(i.name)}</h2><div style="color:var(--text-3);font-size:13px"><span class="mono">${esc(i.sku)}</span> · ${esc(catLabel(i.category))} · ${esc(i.kind)}${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></div>
         <button class="icon-btn" data-close aria-label="Close">${ICON.x}</button>
       </div>
       <div class="drawer-body">
-        <div class="big-stock"><span class="n">${fmtN(i.on_hand)}</span><span style="color:var(--text-3)">${esc(i.unit)} on hand</span><span style="margin-left:auto">${statusBadge(i)}</span></div>
+        <div class="big-stock"><span class="n">${fmtN(i.on_hand)}</span><span style="color:var(--text-3)">${esc(i.unit)} in the warehouse</span><span style="margin-left:auto">${statusBadge(i)}</span></div>
+        ${i.out_at_events ? `<div class="avail" style="margin:-6px 0 16px"><div><div class="label">Out at events</div><div class="val">${fmtN(i.out_at_events)} ${esc(i.unit)}</div></div>
+          <a class="btn sm" href="#/inward?item=${q}&source=${encodeURIComponent(L.EVENT_RETURN)}">Record return</a></div>` : ''}
         <div class="row-actions">
-          ${i.is_active ? `<a class="btn primary" href="#/out?item=${encodeURIComponent(i.id)}">${ICON.out}Stock out</a><a class="btn" href="#/in?item=${encodeURIComponent(i.id)}">${ICON.in}Stock in</a>` : ''}
+          ${i.is_active ? `<a class="btn primary" href="#/ship?item=${q}">${ICON.ship}Pack & ship</a><a class="btn" href="#/inward?item=${q}">${ICON.inward}Inward</a><a class="btn" href="#/scrap?item=${q}">${ICON.scrap}Scrap</a>` : ''}
           <button class="btn" id="edit">Edit</button>
           <button class="btn ${i.is_active ? 'danger' : ''}" id="arch">${i.is_active ? 'Archive' : 'Restore'}</button>
         </div>
@@ -425,14 +486,14 @@
           <input class="input" name="quantity" type="number" min="0" step="1" inputmode="numeric" placeholder="Counted qty" style="width:130px">
           <input class="input" name="note" placeholder="Note (optional)" style="flex:1;min-width:140px">
           <button class="btn" type="submit">Save count</button>
-          <div class="hint" style="width:100%;font-size:12px;color:var(--text-3)">Enter what you actually counted. The difference is recorded as an adjustment.</div>
+          <div class="hint" style="width:100%;font-size:12px;color:var(--text-3)">Enter what you actually counted on the shelf. The difference is recorded as an adjustment.</div>
         </form>` : ''}
         <div class="section-title">History</div>
         ${moves.length ? `<div class="card"><ul class="list">${moves.map((m) => `
-          <li><div class="grow"><div class="title" style="font-weight:500">${esc(typeLabel(m.type))}${m.reference ? ` · <span class="mono">${esc(m.reference)}</span>` : ''}</div>
-            <div class="sub">${fmtDate(m.created_at)}${m.reason ? ' · ' + esc(m.reason) : ''}${m.note ? ' · ' + esc(m.note) : ''}${m.created_by_email ? ' · ' + esc(who(m.created_by_email)) : ''}</div></div>
+          <li><div class="grow"><div class="title" style="font-weight:500">${esc(typeLabel(m.type))}${m.reference ? ` · <span class="mono">${esc(m.reference)}</span>` : ''}${m.party ? ' · ' + esc(m.party) : ''}</div>
+            <div class="sub">${fmtDate(m.created_at)}${m.reason && m.type !== 'ship' ? ' · ' + esc(m.reason) : ''}${m.note ? ' · ' + esc(m.note) : ''}${m.created_by_email ? ' · ' + esc(who(m.created_by_email)) : ''}</div></div>
             <div class="num">${signed(m.qty_change)}<div class="sub" style="font-weight:400">bal ${fmtN(m.balance_after)}</div></div></li>`).join('')}</ul></div>`
-          : '<div class="empty card">No entries yet. Use Stock in to add the first stock.</div>'}
+          : '<div class="empty card">No entries yet. Use Inward to add the first stock.</div>'}
       </div>`;
     document.body.append(ov, d);
     const close = () => { ov.remove(); d.remove(); openLayers = openLayers.filter((f) => f !== close); closeDrawer = null; };
@@ -443,14 +504,14 @@
     $$('a.btn', d).forEach((a) => a.addEventListener('click', close));
 
     $('#edit', d).onclick = () => openModal({
-      title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes',
+      title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes', onMount: wireKind,
       onSubmit: async (fd) => {
         await store.updateItem(i.id, { ...Object.fromEntries(fd), is_active: i.is_active });
         toast('Item updated'); refresh(); openItem(i.id);
       },
     });
     $('#arch', d).onclick = () => i.is_active
-      ? confirmModal(`Archive ${i.name}?`, 'Archived items are hidden from lists and cannot be moved in or out. History is kept and you can restore it any time.', 'Archive', 'out-btn',
+      ? confirmModal(`Archive ${i.name}?`, 'Archived items are hidden from lists and cannot be moved. History is kept and you can restore it any time.', 'Archive', 'out-btn',
         async () => { await store.updateItem(i.id, { ...i, is_active: false }); toast('Item archived'); refresh(); openItem(i.id); })
       : store.updateItem(i.id, { ...i, is_active: true }).then(() => { toast('Item restored'); refresh(); openItem(i.id); }, (e) => toast(e.message, 'error'));
 
@@ -467,26 +528,27 @@
   }
 
   // ------------------------------------------------------------ Item picker
-  function mountPicker(host, items, initial, onChange) {
+  // `getItems` is a function so each line can hide items already chosen on other lines.
+  function mountPicker(host, getItems, initial, onChange) {
     let selected = initial;
-    const hay = (i) => [i.name, i.sku, i.model_number, catLabel(i.category)].join(' ').toLowerCase();
+    const hay = (i) => [i.name, i.sku, i.kind, i.model_number, catLabel(i.category)].join(' ').toLowerCase();
     function render() {
       if (selected) {
-        host.innerHTML = `<div class="picked"><div><div class="title">${esc(selected.name)}</div>
-          <div class="sub"><span class="mono">${esc(selected.sku)}</span>${selected.model_number ? ' · ' + esc(selected.model_number) : ''} · ${esc(catLabel(selected.category))}</div></div>
+        host.innerHTML = `<div class="picked"><div style="min-width:0"><div class="title">${esc(selected.name)}</div>
+          <div class="sub"><span class="mono">${esc(selected.sku)}</span> · ${esc(selected.kind)}${selected.model_number ? ' · ' + esc(selected.model_number) : ''}</div></div>
           <button type="button" class="btn sm">Change</button></div>`;
         $('button', host).onclick = () => { selected = null; onChange(null); render(); $('input', host).focus(); };
         return;
       }
-      host.innerHTML = `<div class="picker"><div class="search">${ICON.search}<input class="input" style="width:100%" placeholder="Search by name, code or model…" aria-label="Item"></div><ul class="picker-list" hidden></ul></div>`;
+      host.innerHTML = `<div class="picker"><div class="search">${ICON.search}<input class="input" style="width:100%" placeholder="Search item by name, code or kind…" aria-label="Item"></div><ul class="picker-list" hidden></ul></div>`;
       const input = $('input', host), list = $('ul', host);
       let matches = [], hl = 0;
       const show = () => {
         const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-        matches = items.filter((i) => terms.every((t) => hay(i).includes(t))).slice(0, 50);
+        matches = getItems().filter((i) => terms.every((t) => hay(i).includes(t))).slice(0, 50);
         hl = Math.min(hl, Math.max(matches.length - 1, 0));
         list.innerHTML = matches.length ? matches.map((i, n) => `
-          <li data-n="${n}" class="${n === hl ? 'hl' : ''}"><div><div>${esc(i.name)}</div><div class="sub"><span class="mono">${esc(i.sku)}</span>${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></div>
+          <li data-n="${n}" class="${n === hl ? 'hl' : ''}"><div><div>${esc(i.name)}</div><div class="sub"><span class="mono">${esc(i.sku)}</span> · ${esc(i.kind)}</div></div>
           <div class="stock">${fmtN(i.on_hand)} <span class="sub">${esc(i.unit)}</span></div></li>`).join('')
           : '<li class="none">No matching items</li>';
         list.hidden = false;
@@ -506,91 +568,182 @@
     render();
   }
 
-  // ------------------------------------------------------------ Stock in / out
-  async function viewMovement(view, params, isStale, type) {
-    const [stock, recent] = await Promise.all([store.listStock(), store.listMovements({ type, limit: 8 })]);
-    if (isStale()) return;
-    const isOut = type === 'out';
-    const items = stock.filter((i) => i.is_active);
-    let selected = items.find((i) => i.id === params.get('item')) || null;
-    const reasons = isOut ? L.OUT_REASONS : L.IN_REASONS;
+  // ------------------------------------------------------------ Packing & shipping / Inward / Scrap
+  const FLOW = {
+    ship: {
+      title: 'Packing & shipping', sub: 'Pick material from the shelves for an order. Everything added here is deducted from stock.',
+      button: 'Pack & ship', btnClass: 'primary', icon: 'ship', verb: 'packed & shipped', sign: -1,
+    },
+    inward: {
+      title: 'Inward material', sub: 'Material arriving from a purchase order, a return order, or coming back from an event.',
+      button: 'Record inward', btnClass: 'in-btn', icon: 'inward', verb: 'received', sign: 1,
+    },
+    scrap: {
+      title: 'Scrap material', sub: 'Write off outdated or damaged material. Scrapping is tracked separately from shipments.',
+      button: 'Scrap material', btnClass: 'out-btn', icon: 'scrap', verb: 'scrapped', sign: -1,
+    },
+  };
+  const REF_LABEL = { 'Purchase order': 'PO number', 'Return order': 'Return order number', 'Event return': 'Order / event reference', Other: 'Reference' };
 
-    view.innerHTML = pageHead(isOut ? 'Stock out' : 'Stock in',
-      isOut ? 'Record items leaving the warehouse' : 'Record new stock arriving in the warehouse') + `
+  async function viewBatch(view, params, isStale, type) {
+    const [stock, recent] = await Promise.all([store.listStock(), store.listMovements({ type, limit: 200 })]);
+    if (isStale()) return;
+    const cfg = FLOW[type];
+    const active = stock.filter((i) => i.is_active);
+    const byId = new Map(active.map((i) => [i.id, i]));
+    let lineSeq = 0;
+    const lines = []; // { key, item, qty }
+
+    const header = type === 'ship' ? `
+        <div class="field-row">
+          <div class="field"><label for="ref">Order number <span class="req">*</span></label><input class="input" id="ref" name="reference" placeholder="e.g. ORD-10452"></div>
+          <div class="field"><label for="party">Ship to / event</label><input class="input" id="party" name="party" placeholder="e.g. HackIndia Delhi"></div>
+        </div>`
+      : type === 'inward' ? `
+        <div class="field-row">
+          <div class="field"><label for="reason">Source <span class="req">*</span></label>
+            <select class="select" id="reason" name="reason"><option value="">Choose…</option>${L.INWARD_SOURCES.map((r) => `<option>${esc(r)}</option>`).join('')}</select></div>
+          <div class="field"><label for="ref"><span id="ref-label">Reference</span> <span class="req" id="ref-req" hidden>*</span></label><input class="input" id="ref" name="reference" placeholder="e.g. PO-2231"></div>
+        </div>
+        <div class="field"><label for="party">Supplier / received from</label><input class="input" id="party" name="party" placeholder="Optional"></div>`
+      : `
+        <div class="field"><label for="reason">Reason <span class="req">*</span></label>
+          <select class="select" id="reason" name="reason"><option value="">Choose…</option>${L.SCRAP_REASONS.map((r) => `<option>${esc(r)}</option>`).join('')}</select></div>`;
+
+    // Recent entries of this type, grouped into one row per order / batch.
+    const groups = [];
+    const seen = new Map();
+    for (const m of recent) {
+      const key = m.batch_id || 'single-' + m.id;
+      if (!seen.has(key)) { const g = { m, lines: 0, units: 0 }; seen.set(key, g); groups.push(g); }
+      const g = seen.get(key); g.lines++; g.units += Math.abs(m.qty_change);
+    }
+
+    view.innerHTML = pageHead(cfg.title, cfg.sub) + `
       <div class="entry-layout">
         <form class="card card-pad" id="mv" novalidate autocomplete="off">
           <div class="form-error" id="mv-err"></div>
-          <div class="field"><label>Item <span class="req">*</span></label><div id="picker"></div></div>
-          <div id="avail"></div>
-          <div class="field"><label for="qty">Quantity <span class="req">*</span></label>
-            <input class="input big" id="qty" name="quantity" type="number" inputmode="numeric" min="1" step="1" placeholder="0"></div>
-          <div class="field-row">
-            <div class="field"><label for="reason">Reason ${isOut ? '<span class="req">*</span>' : ''}</label>
-              <select class="select" id="reason" name="reason">${isOut ? '<option value="">Choose a reason…</option>' : ''}${reasons.map((r) => `<option>${esc(r)}</option>`).join('')}</select></div>
-            <div class="field"><label for="ref">${isOut ? 'Order number' : 'PO / invoice number'} <span class="req" id="ref-req" hidden>*</span></label>
-              <input class="input" id="ref" name="reference" placeholder="${isOut ? 'e.g. ORD-10452' : 'Optional'}">
-              ${isOut ? '<span class="hint">Required for customer orders.</span>' : ''}</div>
-          </div>
-          <div class="field"><label for="note">Note</label><input class="input" id="note" name="note" placeholder="Optional — anything worth remembering"></div>
-          <button class="btn block ${isOut ? 'out-btn' : 'in-btn'}" type="submit">${isOut ? ICON.out + 'Record stock out' : ICON.in + 'Record stock in'}</button>
+          ${header}
+          <div class="section-title" style="margin-top:4px">Items</div>
+          <div id="lines" class="lines"></div>
+          <button type="button" class="btn sm" id="add-line" style="margin:4px 0 18px">${ICON.plus}Add another item</button>
+          <div class="field"><label for="note">Note</label><input class="input" id="note" name="note" placeholder="${type === 'scrap' ? 'What is being scrapped and why' : 'Optional'}"></div>
+          <div class="batch-total" id="total"></div>
+          <button class="btn block ${cfg.btnClass}" type="submit">${ICON[cfg.icon]}${cfg.button}</button>
         </form>
         <div class="card">
-          <div class="card-head"><h2>Recent ${isOut ? 'stock out' : 'stock in'}</h2><a href="#/history?type=${type}">View all</a></div>
-          ${recent.length ? `<ul class="list">${recent.map((m) => `
-            <li><div class="grow"><div class="title">${esc(m.item ? m.item.name : '')}</div>
-              <div class="sub">${m.reference ? `<span class="mono">${esc(m.reference)}</span> · ` : ''}${esc(m.reason || '')} · ${fmtRel(m.created_at)}</div></div>
-              <div class="num">${signed(m.qty_change)}</div></li>`).join('')}</ul>`
+          <div class="card-head"><h2>Recent</h2><a href="#/history?type=${type}">View all</a></div>
+          ${groups.length ? `<ul class="list">${groups.slice(0, 10).map((g) => `
+            <li><div class="grow"><div class="title">${esc(g.m.reference || (g.lines > 1 ? `${g.lines} items` : (g.m.item ? g.m.item.name : '')))}</div>
+              <div class="sub">${[g.lines > 1 || g.m.reference ? `${g.lines} item${g.lines > 1 ? 's' : ''}` : '', g.m.party, type !== 'ship' ? g.m.reason : '', fmtRel(g.m.created_at)].filter(Boolean).map(esc).join(' · ')}</div></div>
+              <div class="num">${cfg.sign < 0 ? '−' : '+'}${fmtN(g.units)}</div></li>`).join('')}</ul>`
             : '<div class="empty">Nothing recorded yet.</div>'}
         </div>
       </div>`;
 
-    const form = $('#mv'), qty = $('#qty'), reason = $('#reason'), avail = $('#avail');
-    const updateAvail = () => {
-      if (!selected) { avail.innerHTML = ''; return; }
-      const q = parseInt(qty.value, 10) || 0;
-      const after = selected.on_hand + (isOut ? -q : q);
-      avail.innerHTML = `<div class="avail">
-        <div><div class="label">Available now</div><div class="val">${fmtN(selected.on_hand)} ${esc(selected.unit)}</div></div>
-        <div style="text-align:right"><div class="label">After this entry</div>
-        <div class="val after ${after < 0 ? 'bad' : ''}">${after < 0 ? 'Not enough stock' : fmtN(after) + ' ' + esc(selected.unit)}</div></div></div>`;
+    const form = $('#mv'), linesEl = $('#lines'), reasonEl = $('#reason');
+    const eventReturn = () => type === 'inward' && reasonEl && reasonEl.value === L.EVENT_RETURN;
+    const allowed = (i) => !eventReturn() || i.category === L.RETURNABLE_CATEGORY;
+
+    const updateTotal = () => {
+      const filled = lines.filter((l) => l.item);
+      const units = filled.reduce((s, l) => s + (parseInt(l.qty, 10) || 0), 0);
+      $('#total').innerHTML = filled.length ? `<span>${filled.length} item${filled.length > 1 ? 's' : ''}</span><b>${cfg.sign < 0 ? '−' : '+'}${fmtN(units)} units</b>` : '';
     };
-    mountPicker($('#picker'), items, selected, (i) => { selected = i; updateAvail(); if (i) qty.focus(); });
-    qty.oninput = updateAvail;
-    reason.onchange = () => { const r = $('#ref-req'); if (r) r.hidden = reason.value !== L.ORDER_REQUIRED_REASON; };
-    reason.onchange();
-    updateAvail();
+    const lineInfo = (l) => {
+      if (!l.item) return '';
+      const q = parseInt(l.qty, 10) || 0;
+      const after = l.item.on_hand + cfg.sign * q;
+      const extra = l.item.out_at_events ? ` · ${fmtN(l.item.out_at_events)} out at events` : '';
+      return after < 0
+        ? `<span class="bad">Not enough stock: ${fmtN(l.item.on_hand)} ${esc(l.item.unit)} available</span>`
+        : `On hand ${fmtN(l.item.on_hand)} → <b>${fmtN(after)}</b> ${esc(l.item.unit)}${extra}`;
+    };
+    const renderLine = (l) => {
+      const row = document.createElement('div');
+      row.className = 'line'; row.dataset.key = l.key;
+      row.innerHTML = `<div class="line-item"></div>
+        <input class="input line-qty" type="number" min="1" step="1" inputmode="numeric" placeholder="Qty" aria-label="Quantity">
+        <button type="button" class="icon-btn line-del" title="Remove">${ICON.x}</button>
+        <div class="line-info"></div>`;
+      linesEl.appendChild(row);
+      const info = $('.line-info', row), qty = $('.line-qty', row);
+      const refresh = () => { info.innerHTML = lineInfo(l); updateTotal(); };
+      mountPicker($('.line-item', row), () => active.filter((i) => allowed(i) && (i === l.item || !lines.some((o) => o.item === i))), l.item, (i) => {
+        l.item = i; refresh(); if (i) qty.focus();
+      });
+      qty.value = l.qty || '';
+      qty.oninput = () => { l.qty = qty.value; refresh(); };
+      qty.onkeydown = (e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); addLine(); } };
+      $('.line-del', row).onclick = () => {
+        const idx = lines.indexOf(l); lines.splice(idx, 1); row.remove();
+        if (!lines.length) addLine(); updateTotal();
+      };
+      refresh();
+    };
+    const addLine = (item) => {
+      const l = { key: ++lineSeq, item: item || null, qty: '' };
+      lines.push(l); renderLine(l);
+      if (!item) { const inp = $(`.line[data-key="${l.key}"] .picker input`, linesEl); if (inp && lines.length > 1) inp.focus(); }
+    };
+    $('#add-line').onclick = () => addLine();
+
+    if (reasonEl && type === 'inward') {
+      reasonEl.onchange = () => {
+        const r = reasonEl.value;
+        $('#ref-label').textContent = REF_LABEL[r] || 'Reference';
+        $('#ref-req').hidden = !L.REF_REQUIRED_SOURCES.includes(r);
+        if (eventReturn()) {
+          // Drop lines that are not event supplies.
+          lines.filter((l) => l.item && !allowed(l.item)).forEach((l) => { l.item = null; });
+          linesEl.innerHTML = ''; lines.forEach(renderLine);
+        }
+      };
+      const src = params.get('source');
+      if (src && L.INWARD_SOURCES.includes(src)) { reasonEl.value = src; reasonEl.onchange(); }
+    }
+
+    addLine(byId.get(params.get('item')) || null);
 
     form.onsubmit = async (e) => {
       e.preventDefault();
       const err = $('#mv-err'); err.textContent = '';
-      if (!selected) { err.textContent = 'Please choose an item.'; return; }
+      const fd = new FormData(form);
+      const used = lines.filter((l) => l.item || String(l.qty).trim());
       const btn = $('button[type=submit]', form); btn.disabled = true;
       try {
-        const fd = new FormData(form);
-        const m = await store.recordMovement({
-          item_id: selected.id, type, quantity: fd.get('quantity'),
-          reason: fd.get('reason'), reference: fd.get('reference'), note: fd.get('note'),
+        const created = await store.recordBatch({
+          type, reason: fd.get('reason'), reference: fd.get('reference'), party: fd.get('party'), note: fd.get('note'),
+          lines: used.map((l) => ({ item_id: l.item ? l.item.id : null, quantity: l.qty })),
         });
-        toast(`Saved · ${selected.name}: ${fmtN(Math.abs(m.qty_change))} ${isOut ? 'out' : 'in'}, ${fmtN(m.balance_after)} ${selected.unit} left`);
-        if (params.get('item')) location.hash = '#/' + type; else refresh();
-      } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+        const units = created.reduce((s, m) => s + Math.abs(m.qty_change), 0);
+        const ref = fd.get('reference') ? `${fd.get('reference')}: ` : '';
+        toast(`${ref}${created.length} item${created.length > 1 ? 's' : ''} ${cfg.verb} (${fmtN(units)} units)`);
+        if (params.toString()) location.hash = '#/' + type; else refresh();
+      } catch (ex) {
+        err.textContent = ex.message; btn.disabled = false;
+        err.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     };
   }
 
   // ------------------------------------------------------------ History
   async function viewHistory(view, params, isStale) {
     const f = { q: '', type: params.get('type') || '', from: '', to: '' };
-    view.innerHTML = pageHead('History', 'Every stock entry ever made. Entries cannot be edited — use Reverse to undo a mistake.') + `
+    const admin = !!store.isAdmin;
+    view.innerHTML = pageHead('History', admin
+      ? 'Every stock entry ever made. Entries cannot be edited. As an admin you can reverse a wrong entry.'
+      : 'Every stock entry ever made. Entries cannot be edited. Ask an admin to reverse a wrong entry.') + `
       <div class="card">
         <div class="toolbar">
-          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search item, order no., reason…"></div>
+          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search item, order no., party…"></div>
           <select class="select" id="type"><option value="">All entry types</option>${Object.entries(L.TYPES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
           <input class="input" type="date" id="from" title="From date"> <span style="color:var(--text-3)">to</span> <input class="input" type="date" id="to" title="To date">
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
           <button class="btn sm" id="export">${ICON.download}Export</button>
         </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>When</th><th>Item</th><th>Type</th><th class="num">Change</th><th class="num">Balance</th><th>Reason</th><th>Order / ref.</th><th>By</th><th></th></tr></thead>
+          <thead><tr><th>When</th><th>Item</th><th>Type</th><th class="num">Change</th><th class="num">Balance</th><th>Order / ref.</th><th>Reason / note</th><th>By</th>${admin ? '<th></th>' : ''}</tr></thead>
           <tbody id="rows"><tr><td colspan="9"><div class="empty">Loading…</div></td></tr></tbody>
         </table></div>
       </div>`;
@@ -600,7 +753,7 @@
     const filtered = () => {
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       return list.filter((m) => {
-        const hay = [m.item && m.item.name, m.item && m.item.sku, m.reason, m.reference, m.note, m.created_by_email, '#' + m.id].join(' ').toLowerCase();
+        const hay = [m.item && m.item.name, m.item && m.item.sku, m.reason, m.reference, m.party, m.note, m.created_by_email, '#' + m.id].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
       });
     };
@@ -615,10 +768,10 @@
           <td>${typeBadge(m.type)}${isRev ? '<div class="sub-line">Reversed</div>' : ''}</td>
           <td class="num">${signed(m.qty_change)}</td>
           <td class="num">${fmtN(m.balance_after)}</td>
-          <td class="wrap">${esc(m.reason || '')}${m.note ? `<div class="sub-line">${esc(m.note)}</div>` : ''}</td>
-          <td class="mono">${esc(m.reference || '')}</td>
+          <td><div class="mono">${esc(m.reference || '')}</div>${m.party ? `<div class="sub-line">${esc(m.party)}</div>` : ''}</td>
+          <td class="wrap">${m.type === 'ship' ? '' : esc(m.reason || '')}${m.note ? `<div class="sub-line">${esc(m.note)}</div>` : ''}</td>
           <td style="color:var(--text-3)" title="${esc(m.created_by_email || '')}">${esc(who(m.created_by_email))}</td>
-          <td>${m.type !== 'reversal' && !isRev ? `<button class="btn sm" data-rev="${m.id}">Reverse</button>` : ''}</td>
+          ${admin ? `<td>${m.type !== 'reversal' && !isRev ? `<button class="btn sm" data-rev="${m.id}">Reverse</button>` : ''}</td>` : ''}
         </tr>`;
       }).join('') : '<tr><td colspan="9"><div class="empty"><strong>No entries found</strong>Try different filters.</div></td></tr>';
       $$('[data-rev]').forEach((b) => (b.onclick = () => {
@@ -635,11 +788,10 @@
       const opts = { limit: 2000, type: f.type || undefined };
       if (f.from) opts.from = new Date(f.from + 'T00:00:00').toISOString();
       if (f.to) { const d = new Date(f.to + 'T00:00:00'); d.setDate(d.getDate() + 1); opts.to = d.toISOString(); }
-      const data = await store.listMovements(opts);
+      const [data, revs] = await Promise.all([store.listMovements(opts), store.listMovements({ type: 'reversal', limit: 5000 })]);
       if (isStale()) return;
       list = data;
-      reversed = new Set(list.map((m) => m.reverses_id).filter(Boolean));
-      if (store.mode === 'demo') reversed = new Set((await store.listMovements({ type: 'reversal' })).map((m) => m.reverses_id));
+      reversed = new Set(revs.map((m) => m.reverses_id));
       draw();
     };
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
@@ -650,7 +802,8 @@
       { label: 'Entry #', value: 'id' }, { label: 'Date', value: (m) => fmtDate(m.created_at) },
       { label: 'Item code', value: (m) => m.item && m.item.sku }, { label: 'Item', value: (m) => m.item && m.item.name },
       { label: 'Type', value: (m) => typeLabel(m.type) }, { label: 'Change', value: 'qty_change' }, { label: 'Balance after', value: 'balance_after' },
-      { label: 'Reason', value: 'reason' }, { label: 'Order / reference', value: 'reference' }, { label: 'Note', value: 'note' },
+      { label: 'Order / reference', value: 'reference' }, { label: 'Ship to / from', value: 'party' },
+      { label: 'Reason', value: 'reason' }, { label: 'Note', value: 'note' },
       { label: 'By', value: 'created_by_email' }, { label: 'Reverses entry #', value: 'reverses_id' },
     ]));
     await load();
@@ -665,7 +818,7 @@
       <div class="steps">
         <div class="card step"><div class="n">1</div><h3>Download the template</h3><p>A ready-made sheet with the right columns and three example rows.</p>
           <button class="btn sm" id="tpl">${ICON.download}Download template</button></div>
-        <div class="card step"><div class="n">2</div><h3>Fill it in</h3><p>One row per item. Category is Devices, Print material or Consumables. <b>opening_qty</b> is how many you have today. Save as CSV.</p></div>
+        <div class="card step"><div class="n">2</div><h3>Fill it in</h3><p>One row per item. Category: Partner prizes, Print material, Consumables or Event supplies. <b>kind</b>: e.g. Stickers, Postcards, Flyers for print. <b>opening_qty</b> is how many you have today. Save as CSV.</p></div>
         <div class="card step"><div class="n">3</div><h3>Upload and check</h3><p>We check every row before saving. If any row has a problem, nothing is imported until it is fixed.</p></div>
       </div>
       <div class="card card-pad" style="margin-bottom:16px">
@@ -674,7 +827,7 @@
           <input type="file" accept=".csv,text/csv" id="file" hidden></label>
         <div style="margin-top:10px;text-align:center"><button class="btn link" id="paste-toggle">or paste the rows instead</button></div>
         <div id="paste" hidden style="margin-top:12px">
-          <textarea class="input" id="paste-text" rows="6" style="width:100%" placeholder="sku,name,category,model_number,unit,reorder_level,opening_qty,notes"></textarea>
+          <textarea class="input" id="paste-text" rows="6" style="width:100%" placeholder="sku,name,category,kind,model_number,unit,reorder_level,opening_qty,notes"></textarea>
           <button class="btn" id="paste-go" style="margin-top:8px">Check rows</button>
         </div>
       </div>
@@ -716,11 +869,11 @@
           </div>
           <button class="btn primary" id="do-import" ${bad ? 'disabled' : ''}>Import ${rows.length} items</button></div>
           <div class="table-wrap"><table>
-            <thead><tr><th>#</th><th>Code</th><th>Name</th><th>Category</th><th>Model</th><th>Unit</th><th class="num">Reorder</th><th class="num">Opening</th><th>Check</th></tr></thead>
+            <thead><tr><th>#</th><th>Code</th><th>Name</th><th>Category</th><th>Kind</th><th>Model</th><th>Unit</th><th class="num">Reorder</th><th class="num">Opening</th><th>Check</th></tr></thead>
             <tbody>${results.map((x, n) => `
               <tr class="${x.error ? 'row-err' : ''}"><td>${n + 1}</td>
                 <td class="mono">${esc(x.row.sku)}</td><td>${esc(x.row.name)}</td>
-                <td>${esc(x.d ? catLabel(x.d.category) : x.row.category)}</td><td>${esc(x.row.model_number)}</td>
+                <td>${esc(x.d ? catLabel(x.d.category) : x.row.category)}</td><td>${esc(x.d ? x.d.kind : x.row.kind)}</td><td>${esc(x.row.model_number)}</td>
                 <td>${esc(x.d ? x.d.unit : x.row.unit)}</td><td class="num">${esc(x.row.reorder_level)}</td><td class="num">${esc(x.row.opening_qty)}</td>
                 <td>${x.error ? `<div class="err-text">${esc(x.error)}</div>` : '<span class="badge ok">OK</span>'}</td></tr>`).join('')}
             </tbody></table></div>

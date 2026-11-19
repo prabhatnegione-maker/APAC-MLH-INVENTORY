@@ -1,10 +1,17 @@
 /*
  * Inventory "brain" — the rules that decide what is allowed and how stock is calculated.
  *
- * Core idea: stock is never typed in directly. Every change is a ledger entry
- * (opening, in, out, adjust, reversal) and the stock on hand is the sum of all entries.
+ * Core idea: stock is never typed in directly. Every change is a ledger entry and the stock
+ * on hand is the sum of all entries for an item. Entry types:
+ *   opening  — day-0 stock when an item is added
+ *   inward   — material received (purchase order, return order, event return)
+ *   ship     — material picked from the shelf to pack & ship an order (deducts)
+ *   scrap    — outdated / damaged material written off (deducts, tracked separately)
+ *   adjust   — correction after a physical count
+ *   reversal — undo of a wrong entry (admins only)
+ *
  * The same rules are enforced in the database (supabase/schema.sql) for the live version;
- * this file runs them in the browser for demo mode and for friendly validation messages.
+ * this file runs them in the browser for demo mode and for instant, friendly form checks.
  */
 (function (root, factory) {
   const api = factory();
@@ -13,17 +20,35 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CATEGORIES = { devices: 'Devices', print: 'Print material', consumables: 'Consumables' };
+  const CATEGORIES = {
+    prizes: 'Partner prizes',
+    print: 'Print material',
+    consumables: 'Consumables',
+    event_supplies: 'Event supplies',
+  };
+  // Suggested kinds per category. Print material must use one of its kinds exactly.
+  const KINDS = {
+    prizes: ['Keyboards', 'IoT kits', 'Dev kits', 'Hardware wallets', 'Other prizes'],
+    print: ['Stickers', 'Postcards', 'Flyers'],
+    consumables: ['Tapes', 'Cutters', 'Zipper bags', 'Other stationery'],
+    event_supplies: ['Table cloths', 'Banners', 'Standees', 'Hardware lab'],
+  };
+  const STRICT_KIND_CATEGORIES = ['print'];
+  const RETURNABLE_CATEGORY = 'event_supplies';
+
   const TYPES = {
     opening: 'Opening stock',
-    in: 'Stock in',
-    out: 'Stock out',
+    inward: 'Inward',
+    ship: 'Packed & shipped',
+    scrap: 'Scrapped',
     adjust: 'Count adjustment',
     reversal: 'Reversal',
   };
-  const OUT_REASONS = ['Customer order', 'Internal use', 'Replacement / warranty', 'Sample / demo', 'Damaged / scrapped', 'Other'];
-  const IN_REASONS = ['New delivery / purchase', 'Customer return', 'Transfer in', 'Other'];
-  const ORDER_REQUIRED_REASON = 'Customer order';
+  const BATCH_TYPES = ['inward', 'ship', 'scrap'];
+  const INWARD_SOURCES = ['Purchase order', 'Return order', 'Event return', 'Other'];
+  const REF_REQUIRED_SOURCES = ['Purchase order', 'Return order'];
+  const EVENT_RETURN = 'Event return';
+  const SCRAP_REASONS = ['Outdated', 'Damaged', 'Expired', 'Lost', 'Other'];
   const UNITS = ['pcs', 'box', 'pack', 'roll', 'ream', 'set', 'kg', 'm'];
 
   class InventoryError extends Error {
@@ -43,14 +68,29 @@
   }
 
   function normalizeCategory(value) {
-    const v = clean(value).toLowerCase();
+    const v = clean(value).toLowerCase().replace(/[\s-]+/g, '_');
     if (CATEGORIES[v]) return v;
-    const byLabel = Object.keys(CATEGORIES).find((k) => CATEGORIES[k].toLowerCase() === v);
+    const byLabel = Object.keys(CATEGORIES).find((k) => CATEGORIES[k].toLowerCase().replace(/[\s-]+/g, '_') === v);
     if (byLabel) return byLabel;
-    if (v === 'device') return 'devices';
-    if (v === 'consumable') return 'consumables';
-    if (v === 'print materials' || v === 'printing') return 'print';
+    const alias = {
+      devices: 'prizes', device: 'prizes', prize: 'prizes', partner_prize: 'prizes',
+      print_material: 'print', print_materials: 'print', printing: 'print',
+      consumable: 'consumables', stationery: 'consumables', stationary: 'consumables',
+      event_supply: 'event_supplies', event: 'event_supplies', events: 'event_supplies', returnables: 'event_supplies',
+    }[v];
+    if (alias) return alias;
     return fail(`Category must be one of: ${Object.values(CATEGORIES).join(', ')}.`);
+  }
+
+  function normalizeKind(category, value) {
+    const v = clean(value);
+    const list = KINDS[category] || [];
+    if (!v) fail(`Kind is required (e.g. ${list.slice(0, 3).join(', ')}).`);
+    const vl = v.toLowerCase();
+    const match = list.find((k) => k.toLowerCase() === vl || k.toLowerCase() === vl + 's' || k.toLowerCase().replace(/s$/, '') === vl);
+    if (match) return match;
+    if (STRICT_KIND_CATEGORIES.includes(category)) fail(`Kind for ${CATEGORIES[category]} must be one of: ${list.join(', ')}.`);
+    return v;
   }
 
   function normalizeItem(input) {
@@ -59,12 +99,14 @@
     if (!sku) fail('Item code (SKU) is required.');
     if (!name) fail('Item name is required.');
     const category = normalizeCategory(input.category);
+    const kind = normalizeKind(category, input.kind);
     const reorder = clean(input.reorder_level) === '' ? 0 : wholeNumber(input.reorder_level, 'Reorder level');
     if (reorder < 0) fail('Reorder level cannot be negative.');
     return {
       sku,
       name,
       category,
+      kind,
       model_number: orNull(input.model_number),
       unit: clean(input.unit) || 'pcs',
       reorder_level: reorder,
@@ -78,17 +120,32 @@
     return n;
   }
 
+  // Rules for the shared details of an Inward / Packing & shipping / Scrap entry.
+  function validateHeader(type, h) {
+    const reason = orNull(h.reason);
+    const reference = orNull(h.reference);
+    if (type === 'inward') {
+      if (!reason) fail('Please choose where the material is coming from.');
+      if (!INWARD_SOURCES.includes(reason)) fail(`Unknown inward source "${reason}".`);
+      if (REF_REQUIRED_SOURCES.includes(reason) && !reference) fail(`${reason} number is required.`);
+    } else if (type === 'ship') {
+      if (!reference) fail('Order number is required for packing & shipping.');
+    } else if (type === 'scrap') {
+      if (!reason) fail('Please choose why this material is being scrapped.');
+    }
+  }
+
   // ---------- state helpers ----------
   function emptyState() { return { items: [], movements: [], seq: 0 }; }
 
-  function defaultCtx(user) {
-    return {
-      user: user || 'demo',
-      now: () => new Date().toISOString(),
-      newId: () => (typeof crypto !== 'undefined' && crypto.randomUUID)
-        ? crypto.randomUUID()
-        : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
-    };
+  function newId() {
+    return (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  function defaultCtx(user, isAdmin) {
+    return { user: user || 'demo', isAdmin: !!isAdmin, now: () => new Date().toISOString(), newId };
   }
 
   function balanceOf(state, itemId) {
@@ -103,6 +160,21 @@
     return 'ok';
   }
 
+  // For event supplies: units shipped out minus units that came back (reversals count against their original).
+  function outAtEventsByItem(state) {
+    const byId = new Map(state.movements.map((m) => [m.id, m]));
+    const out = new Map();
+    for (const m of state.movements) {
+      const eff = m.type === 'reversal' ? byId.get(m.reverses_id) : m;
+      if (!eff) continue;
+      let delta = 0;
+      if (eff.type === 'ship') delta = -m.qty_change;
+      else if (eff.type === 'inward' && eff.reason === EVENT_RETURN) delta = -m.qty_change;
+      if (delta) out.set(m.item_id, (out.get(m.item_id) || 0) + delta);
+    }
+    return out;
+  }
+
   function stockLevels(state) {
     const totals = new Map();
     const last = new Map();
@@ -111,9 +183,16 @@
       const prev = last.get(m.item_id);
       if (!prev || m.created_at > prev) last.set(m.item_id, m.created_at);
     }
+    const away = outAtEventsByItem(state);
     return state.items.map((i) => {
       const onHand = totals.get(i.id) || 0;
-      return { ...i, on_hand: onHand, last_movement_at: last.get(i.id) || null, status: statusFor(onHand, i.reorder_level) };
+      return {
+        ...i,
+        on_hand: onHand,
+        out_at_events: i.category === RETURNABLE_CATEGORY ? Math.max(0, away.get(i.id) || 0) : 0,
+        last_movement_at: last.get(i.id) || null,
+        status: statusFor(onHand, i.reorder_level),
+      };
     });
   }
 
@@ -126,6 +205,7 @@
     const qty = wholeNumber(input.quantity, type === 'adjust' ? 'Counted quantity' : 'Quantity');
     let reason = orNull(input.reason);
     const reference = orNull(input.reference);
+    const party = orNull(input.party);
     const note = orNull(input.note);
     const balance = balanceOf(state, item.id);
     let change;
@@ -133,19 +213,23 @@
     switch (type) {
       case 'opening':
         if (state.movements.some((m) => m.item_id === item.id)) {
-          fail(`Opening stock for "${item.name}" is already set. Use Stock In or a count adjustment instead.`);
+          fail(`Opening stock for "${item.name}" is already set. Use Inward or a count adjustment instead.`);
         }
         if (qty <= 0) fail('Opening quantity must be more than 0.');
         change = qty;
         break;
-      case 'in':
+      case 'inward':
+        validateHeader(type, input);
+        if (reason === EVENT_RETURN && item.category !== RETURNABLE_CATEGORY) {
+          fail(`"${item.name}" is not an event supply. Use Return order or Purchase order instead.`);
+        }
         if (qty <= 0) fail('Quantity must be more than 0.');
         change = qty;
         break;
-      case 'out':
+      case 'ship':
+      case 'scrap':
+        validateHeader(type, input);
         if (qty <= 0) fail('Quantity must be more than 0.');
-        if (!reason) fail('Please choose a reason for this stock out.');
-        if (reason === ORDER_REQUIRED_REASON && !reference) fail('Order number is required for customer orders.');
         if (qty > balance) fail(`Not enough stock for "${item.name}": ${balance} ${item.unit} available, ${qty} requested.`);
         change = -qty;
         break;
@@ -167,7 +251,9 @@
       balance_after: balance + change,
       reason,
       reference,
+      party,
       note,
+      batch_id: input.batch_id || null,
       reverses_id: null,
       created_at: ctx.now(),
       created_by_email: ctx.user,
@@ -176,7 +262,34 @@
     return movement;
   }
 
+  // One Inward / Packing & shipping / Scrap entry with several items. All lines succeed or none do.
+  function recordBatch(state, input, ctx) {
+    const type = input.type;
+    if (!BATCH_TYPES.includes(type)) fail(`Unknown entry type "${type}".`);
+    validateHeader(type, input);
+    const lines = (input.lines || []).filter((l) => l && (l.item_id || clean(l.quantity)));
+    if (!lines.length) fail('Add at least one item.');
+    const seen = new Set();
+    lines.forEach((l, i) => {
+      if (!l.item_id) fail(`Line ${i + 1}: please choose an item.`);
+      if (seen.has(l.item_id)) fail(`Line ${i + 1}: this item is already in the list. Combine the quantities into one line.`);
+      seen.add(l.item_id);
+    });
+    const draft = JSON.parse(JSON.stringify(state));
+    const batchId = ctx.newId();
+    const created = lines.map((l, i) => {
+      try {
+        return recordMovement(draft, { ...input, item_id: l.item_id, quantity: l.quantity, batch_id: batchId }, ctx);
+      } catch (e) { return fail(`Line ${i + 1}: ${e.message}`); }
+    });
+    state.items = draft.items;
+    state.movements = draft.movements;
+    state.seq = draft.seq;
+    return created;
+  }
+
   function reverseMovement(state, movementId, note, ctx) {
+    if (!ctx.isAdmin) fail('Only an admin can reverse entries.');
     const orig = state.movements.find((m) => m.id === Number(movementId));
     if (!orig) fail('Entry not found.');
     if (orig.type === 'reversal') fail('A reversal cannot itself be reversed.');
@@ -193,7 +306,9 @@
       balance_after: after,
       reason: `Reversal of entry #${orig.id}`,
       reference: orig.reference,
+      party: orig.party || null,
       note: orNull(note),
+      batch_id: null,
       reverses_id: orig.id,
       created_at: ctx.now(),
       created_by_email: ctx.user,
@@ -214,7 +329,7 @@
     return { item, movement };
   }
 
-  const EDITABLE = ['name', 'category', 'model_number', 'unit', 'reorder_level', 'notes', 'is_active'];
+  const EDITABLE = ['name', 'category', 'kind', 'model_number', 'unit', 'reorder_level', 'notes', 'is_active'];
 
   function updateItem(state, id, patch) {
     const item = state.items.find((i) => i.id === id);
@@ -264,7 +379,8 @@
   const HEADER_ALIASES = {
     sku: ['sku', 'item_code', 'code', 'itemcode'],
     name: ['name', 'item_name', 'item', 'product', 'product_name'],
-    category: ['category', 'type', 'group'],
+    category: ['category', 'group'],
+    kind: ['kind', 'sub_category', 'subcategory', 'sub-category', 'type', 'sub_type'],
     model_number: ['model_number', 'model', 'model_no', 'modelno', 'model_#'],
     unit: ['unit', 'uom', 'units'],
     reorder_level: ['reorder_level', 'reorder', 'min_stock', 'minimum', 'reorder_at'],
@@ -299,54 +415,54 @@
   }
 
   const CSV_TEMPLATE = toCSV([
-    { sku: 'KB-K120', name: 'Mechanical keyboard', category: 'Devices', model_number: 'K120-US', unit: 'pcs', reorder_level: 10, opening_qty: 40, notes: '' },
-    { sku: 'PR-BROCH-A4', name: 'A4 product brochure', category: 'Print material', model_number: '', unit: 'pcs', reorder_level: 200, opening_qty: 1500, notes: '2025 edition' },
-    { sku: 'CS-TAPE-48', name: 'Packing tape 48mm', category: 'Consumables', model_number: '', unit: 'roll', reorder_level: 12, opening_qty: 60, notes: '' },
-  ], ['sku', 'name', 'category', 'model_number', 'unit', 'reorder_level', 'opening_qty', 'notes'].map((k) => ({ label: k, value: k })));
+    { sku: 'PZ-KB-K120', name: 'Mechanical keyboard', category: 'Partner prizes', kind: 'Keyboards', model_number: 'K120-US', unit: 'pcs', reorder_level: 10, opening_qty: 40, notes: '' },
+    { sku: 'PR-STK-LOGO', name: 'MLH logo sticker', category: 'Print material', kind: 'Stickers', model_number: '', unit: 'pcs', reorder_level: 500, opening_qty: 5000, notes: '' },
+    { sku: 'CS-TAPE-48', name: 'Packing tape 48mm', category: 'Consumables', kind: 'Tapes', model_number: '', unit: 'roll', reorder_level: 12, opening_qty: 60, notes: '' },
+    { sku: 'EV-STANDEE-01', name: 'MLH roll-up standee', category: 'Event supplies', kind: 'Standees', model_number: '', unit: 'pcs', reorder_level: 2, opening_qty: 8, notes: '' },
+  ], ['sku', 'name', 'category', 'kind', 'model_number', 'unit', 'reorder_level', 'opening_qty', 'notes'].map((k) => ({ label: k, value: k })));
 
   // ---------- sample data for demo ----------
   function sampleState(user) {
     const state = emptyState();
-    const base = Date.now() - 6 * 86400000;
-    let t = base;
-    const ctx = { ...defaultCtx(user), now: () => new Date((t += 3 * 3600000)).toISOString() };
+    let t = Date.now() - 6 * 86400000;
+    const ctx = { ...defaultCtx(user, true), now: () => new Date((t += 3 * 3600000)).toISOString() };
     const items = [
-      ['KB-K120', 'Mechanical keyboard', 'devices', 'K120-US', 'pcs', 10, 42],
-      ['KB-K380', 'Wireless keyboard', 'devices', 'K380-BLK', 'pcs', 8, 15],
-      ['IOT-START', 'IoT starter kit', 'devices', 'IOT-SK-2', 'set', 5, 24],
-      ['DEV-ESP32', 'ESP32 development kit', 'devices', 'ESP32-DEVKITC', 'pcs', 15, 60],
-      ['HW-WALLET1', 'Hardware wallet', 'devices', 'HW1-GRY', 'pcs', 10, 30],
-      ['PR-BROCH-A4', 'A4 product brochure', 'print', null, 'pcs', 200, 1500],
-      ['PR-LABEL', 'Product label roll', 'print', 'LBL-50x25', 'roll', 5, 12],
-      ['PR-MANUAL', 'Quick start manual', 'print', 'QSG-v3', 'pcs', 100, 400],
-      ['CS-BOX-S', 'Shipping box (small)', 'consumables', '20x15x10', 'pcs', 50, 300],
-      ['CS-TAPE-48', 'Packing tape 48mm', 'consumables', null, 'roll', 12, 60],
-      ['CS-BUBBLE', 'Bubble wrap roll', 'consumables', '1m x 50m', 'roll', 3, 6],
+      ['PZ-KB-K120', 'Mechanical keyboard', 'prizes', 'Keyboards', 'K120-US', 'pcs', 10, 42],
+      ['PZ-IOT-KIT', 'IoT starter kit', 'prizes', 'IoT kits', 'IOT-SK-2', 'set', 5, 24],
+      ['PZ-ESP32', 'ESP32 development kit', 'prizes', 'Dev kits', 'ESP32-DEVKITC', 'pcs', 15, 60],
+      ['PZ-HWW-1', 'Hardware wallet', 'prizes', 'Hardware wallets', 'HW1-GRY', 'pcs', 10, 30],
+      ['PR-STK-LOGO', 'MLH logo sticker', 'print', 'Stickers', null, 'pcs', 500, 5000],
+      ['PR-PC-2026', 'Season 2026 postcard', 'print', 'Postcards', null, 'pcs', 200, 1500],
+      ['PR-FLY-A5', 'Hackathon flyer A5', 'print', 'Flyers', null, 'pcs', 300, 2000],
+      ['CS-TAPE-48', 'Packing tape 48mm', 'consumables', 'Tapes', null, 'roll', 12, 60],
+      ['CS-CUTTER', 'Box cutter', 'consumables', 'Cutters', null, 'pcs', 4, 10],
+      ['CS-ZIP-M', 'Zipper bag (medium)', 'consumables', 'Zipper bags', '20x25cm', 'pcs', 200, 1000],
+      ['EV-TCLOTH', 'MLH table cloth', 'event_supplies', 'Table cloths', '6ft', 'pcs', 4, 12],
+      ['EV-BANNER', 'MLH vinyl banner', 'event_supplies', 'Banners', '3x1m', 'pcs', 2, 6],
+      ['EV-STANDEE', 'MLH roll-up standee', 'event_supplies', 'Standees', null, 'pcs', 2, 8],
+      ['EV-HWLAB-1', 'Hardware lab kit', 'event_supplies', 'Hardware lab', 'Lab box A', 'set', 1, 3],
     ];
     const ids = {};
-    for (const [sku, name, category, model_number, unit, reorder_level, opening_qty] of items) {
-      ids[sku] = createItem(state, { sku, name, category, model_number, unit, reorder_level, opening_qty }, ctx).item.id;
+    for (const [sku, name, category, kind, model_number, unit, reorder_level, opening_qty] of items) {
+      ids[sku] = createItem(state, { sku, name, category, kind, model_number, unit, reorder_level, opening_qty }, ctx).item.id;
     }
-    const out = (sku, q, reason, reference) => recordMovement(state, { item_id: ids[sku], type: 'out', quantity: q, reason, reference }, ctx);
-    const inn = (sku, q, reason, reference) => recordMovement(state, { item_id: ids[sku], type: 'in', quantity: q, reason, reference }, ctx);
-    out('KB-K120', 5, 'Customer order', 'ORD-10421');
-    out('HW-WALLET1', 22, 'Customer order', 'ORD-10422');
-    out('CS-BOX-S', 40, 'Customer order', 'ORD-10422');
-    out('PR-BROCH-A4', 1350, 'Internal use', 'Trade show');
-    inn('DEV-ESP32', 25, 'New delivery / purchase', 'PO-2231');
-    out('DEV-ESP32', 12, 'Customer order', 'ORD-10430');
-    out('CS-BUBBLE', 4, 'Internal use', null);
-    out('KB-K380', 15, 'Customer order', 'ORD-10433');
-    out('IOT-START', 2, 'Sample / demo', 'Client visit');
+    const lines = (arr) => arr.map(([sku, quantity]) => ({ item_id: ids[sku], quantity }));
+    recordBatch(state, { type: 'ship', reference: 'ORD-10421', party: 'HackIndia Delhi', lines: lines([['PR-STK-LOGO', 800], ['PR-FLY-A5', 300], ['CS-ZIP-M', 120], ['EV-TCLOTH', 4], ['EV-BANNER', 2], ['EV-STANDEE', 3]]) }, ctx);
+    recordBatch(state, { type: 'ship', reference: 'ORD-10433', party: 'Partner: hardware sponsor', lines: lines([['PZ-HWW-1', 22], ['PZ-KB-K120', 5]]) }, ctx);
+    recordBatch(state, { type: 'inward', reason: 'Purchase order', reference: 'PO-2231', party: 'Sticker Mule', lines: lines([['PR-STK-LOGO', 2000]]) }, ctx);
+    recordBatch(state, { type: 'inward', reason: 'Event return', reference: 'ORD-10421', party: 'HackIndia Delhi', lines: lines([['EV-TCLOTH', 4], ['EV-BANNER', 1]]) }, ctx);
+    recordBatch(state, { type: 'scrap', reason: 'Outdated', note: '2025 season design', lines: lines([['PR-PC-2026', 1350]]) }, ctx);
+    recordBatch(state, { type: 'ship', reference: 'ORD-10440', party: 'Hack Mumbai', lines: lines([['PZ-ESP32', 12], ['PZ-IOT-KIT', 2], ['CS-TAPE-48', 4]]) }, ctx);
     recordMovement(state, { item_id: ids['CS-TAPE-48'], type: 'adjust', quantity: 54, note: 'Monthly count' }, ctx);
     return state;
   }
 
   return {
-    CATEGORIES, TYPES, OUT_REASONS, IN_REASONS, ORDER_REQUIRED_REASON, UNITS,
-    InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory,
+    CATEGORIES, KINDS, STRICT_KIND_CATEGORIES, RETURNABLE_CATEGORY, TYPES, BATCH_TYPES,
+    INWARD_SOURCES, REF_REQUIRED_SOURCES, EVENT_RETURN, SCRAP_REASONS, UNITS,
+    InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory, normalizeKind, validateHeader,
     emptyState, defaultCtx, balanceOf, statusFor, stockLevels,
-    recordMovement, reverseMovement, createItem, updateItem, importItems,
+    recordMovement, recordBatch, reverseMovement, createItem, updateItem, importItems,
     parseCSV, rowsFromCSV, toCSV, CSV_TEMPLATE, sampleState,
   };
 });
