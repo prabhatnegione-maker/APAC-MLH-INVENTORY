@@ -117,6 +117,7 @@
       if (!order) throw new Error('Order not found.');
       return { order, lines: L.orderLineStatus(this.state, id), movements: await this.listMovements({ orderId: id }) };
     }
+    async listOrderLines(ids) { return ids.flatMap((id) => L.orderLineStatus(this.state, id)); }
     async importOrders(rows) { const r = L.importOrders(this.state, rows, this.ctx); this._save(); return r; }
     async matchSku(ext, our) { L.matchSku(this.state, ext, our, this.ctx); this._save(); }
     async setOrderStatus(id, status) { const r = L.setOrderStatus(this.state, id, status, this.ctx); this._save(); return r; }
@@ -345,6 +346,10 @@
       const order = check(o);
       if (!order) throw new Error('Order not found.');
       return { order, lines: check(lines), movements };
+    }
+    async listOrderLines(ids) {
+      if (!ids.length) return [];
+      return check(await this.sb.from('order_line_status').select('*').in('order_id', ids).order('line_no').limit(5000));
     }
     async importOrders(rows) { return check(await this.sb.rpc('import_orders', { p_rows: rows })); }
     async matchSku(ext, our) { check(await this.sb.rpc('match_sku', { p_external_sku: ext, p_our_sku: our || null })); }

@@ -49,6 +49,8 @@
     search: P('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>'),
     plus: P('<path d="M12 5v14M5 12h14"/>'),
     x: P('<path d="M6 6l12 12M18 6L6 18"/>'),
+    left: P('<path d="M15 5l-7 7 7 7"/>'),
+    right: P('<path d="M9 5l7 7-7 7"/>'),
     logout: P('<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H3"/>'),
     users: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.5a3.5 3.5 0 010 7M21.5 20a6.5 6.5 0 00-4-6"/>'),
     camera: P('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13.5" r="3.5"/>'),
@@ -856,12 +858,59 @@
   };
   const REF_LABEL = { 'Purchase order': 'PO number', 'Return order': 'Return order number', 'Event return': 'Order / event reference', Other: 'Reference' };
 
+  // Top of the multi-order packing screen: arrows between the orders, and one pick list for all of them.
+  function sessionPanel(session, sIdx, orderById, lines, stock) {
+    const go = (n) => `#/ship?orders=${session.join(',')}&i=${n}`;
+    const cur = orderById.get(session[sIdx]);
+    const stockById = new Map(stock.map((i) => [i.id, i]));
+    const pick = new Map();
+    for (const l of lines) {
+      const o = orderById.get(l.order_id);
+      const left = l.quantity - l.shipped;
+      if (!o || o.status === 'cancelled' || left <= 0) continue;
+      const item = l.item_id && stockById.get(l.item_id);
+      const key = item && item.is_active ? item.id : 'x:' + (l.product_id || l.sku.toLowerCase());
+      if (!pick.has(key)) pick.set(key, { item: item && item.is_active ? item : null, name: (item && item.name) || l.product_name || l.name || l.sku, sku: item ? item.sku : l.sku, qty: 0, orders: new Set(), why: !item ? (l.product_id ? 'not set up' : 'SKU not matched') : 'archived' });
+      const e = pick.get(key); e.qty += left; e.orders.add(o.order_number);
+    }
+    const ready = [...pick.values()].filter((e) => e.item).sort((a, b) => a.name.localeCompare(b.name));
+    const blocked = [...pick.values()].filter((e) => !e.item);
+    const units = ready.reduce((s, e) => s + e.qty, 0);
+    const short = ready.filter((e) => e.qty > e.item.on_hand).length;
+    const stateOf = (o) => (o.progress === 'packed' ? 'done' : o.progress === 'cancelled' ? 'skip' : o.progress === 'partly_packed' ? 'part' : '');
+    return `<div class="card pack-session">
+        <div class="sess-nav">
+          <a class="btn sess-arrow ${sIdx === 0 ? 'off' : ''}" ${sIdx === 0 ? 'aria-disabled="true"' : `href="${go(sIdx - 1)}"`} aria-label="Previous order">${ICON.left}</a>
+          <div class="sess-mid">
+            <div class="sess-title">Order ${fmtN(sIdx + 1)} of ${fmtN(session.length)}: <a href="#" class="name-link mono" data-open-order="${esc(cur.id)}">${esc(cur.order_number)}</a>${cur.event ? ` <span class="sub">· ${esc(cur.event)}</span>` : ''}</div>
+            <div class="sess-dots">${session.map((id, n) => { const o = orderById.get(id); return `<a href="${go(n)}" class="sess-dot ${n === sIdx ? 'on' : ''} ${stateOf(o)}" title="${esc(o.order_number)} · ${esc(L.ORDER_PROGRESS[o.progress])}">${n + 1}</a>`; }).join('')}</div>
+          </div>
+          <a class="btn sess-arrow ${sIdx === session.length - 1 ? 'off' : ''}" ${sIdx === session.length - 1 ? 'aria-disabled="true"' : `href="${go(sIdx + 1)}"`} aria-label="Next order">${ICON.right}</a>
+        </div>
+        <details class="picklist" ${ready.length || blocked.length ? 'open' : ''}>
+          <summary><b>Pick list</b> for ${fmtN(session.length)} order${session.length === 1 ? '' : 's'}: ${fmtN(ready.length)} item${ready.length === 1 ? '' : 's'}, ${fmtN(units)} units still to pack${short ? ` · <span class="bad">${fmtN(short)} short on stock</span>` : ''}</summary>
+          ${ready.length ? `<ul class="list pick-rows">${ready.map((e) => `
+            <li class="${e.qty > e.item.on_hand ? 'short' : ''}"><div class="grow"><div class="title">${itemLink(e.item.id, e.name)}</div>
+              <div class="sub"><span class="mono">${esc(e.sku)}</span> · ${fmtN(e.orders.size)} order${e.orders.size === 1 ? '' : 's'} · ${fmtN(e.item.on_hand)} ${esc(e.item.unit)} on hand${e.qty > e.item.on_hand ? ` · <span class="bad">short by ${fmtN(e.qty - e.item.on_hand)}</span>` : ''}</div></div>
+              <div class="num pick-qty">${fmtN(e.qty)}<div class="sub" style="font-weight:400">${esc(e.item.unit)}</div></div></li>`).join('')}</ul>`
+            : '<div class="empty">Nothing left to pick for these orders.</div>'}
+          ${blocked.length ? `<div class="setup-note" style="margin:0 16px 16px"><b>Can't pack yet:</b> ${blocked.map((e) => `${esc(e.name)} × ${fmtN(e.qty)} (${e.why})`).join(', ')}. Open the order to match or set them up.</div>` : ''}
+        </details>
+      </div>`;
+  }
+
   async function viewBatch(view, params, isStale, type) {
-    const [stock, recent, products, orders] = await Promise.all([
+    // Packing several orders in a row: #/ship?orders=id1,id2,…&i=<which one>
+    const session = type === 'ship' && params.get('orders') ? params.get('orders').split(',').filter(Boolean) : null;
+    const [stock, recent, products, orders, sessionLines] = await Promise.all([
       store.listStock(), store.listMovements({ type, limit: 200 }), type === 'inward' ? store.listProducts() : Promise.resolve([]),
       type === 'ship' ? store.listOrders() : Promise.resolve([]),
+      session ? store.listOrderLines(session) : Promise.resolve([]),
     ]);
-    const wantOrder = params.get('order');
+    const orderById = new Map(orders.map((o) => [o.id, o]));
+    if (session) for (let n = session.length - 1; n >= 0; n--) if (!orderById.has(session[n])) session.splice(n, 1);
+    const sIdx = session && session.length ? Math.min(Math.max(parseInt(params.get('i'), 10) || 0, 0), session.length - 1) : 0;
+    const wantOrder = session && session.length ? session[sIdx] : params.get('order');
     const openOrders = orders.filter((o) => o.id === wantOrder || o.progress === 'open' || o.progress === 'partly_packed');
     if (isStale()) return;
     const cfg = FLOW[type];
@@ -873,7 +922,7 @@
     const lines = []; // { key, item, qty }
 
     const header = type === 'ship' ? `
-        ${orders.length ? `<div class="field"><label for="order-pick">Order from ShipStation</label>
+        ${orders.length ? `<div class="field" ${session && session.length ? 'hidden' : ''}><label for="order-pick">Order from ShipStation</label>
           <select class="select" id="order-pick"><option value="">None: type the order number below</option>
           ${openOrders.map((o) => `<option value="${esc(o.id)}">${esc(o.order_number)}${o.event ? ' · ' + esc(o.event) : ''} · ${fmtN(o.shipped)}/${fmtN(o.requested)} packed</option>`).join('')}</select></div>
           <div class="setup-note order-note" id="order-note"></div>` : ''}
@@ -901,7 +950,9 @@
       const g = seen.get(key); g.lines++; g.units += Math.abs(m.qty_change);
     }
 
-    view.innerHTML = pageHead(cfg.title, cfg.sub) + `
+    view.innerHTML = pageHead(session && session.length ? `Packing ${fmtN(session.length)} order${session.length === 1 ? '' : 's'}` : cfg.title,
+      session && session.length ? 'Pick everything on the list, then pack each order in turn. Use the arrows to move between orders.' : cfg.sub,
+      session ? '<a class="btn" href="#/orders">Back to orders</a>' : '') + (session && session.length ? sessionPanel(session, sIdx, orderById, sessionLines, stock) : '') + `
       <div class="entry-layout">
         <form class="card card-pad" id="mv" novalidate autocomplete="off">
           <div class="form-error" id="mv-err"></div>
@@ -911,7 +962,7 @@
           <button type="button" class="btn sm" id="add-line" style="margin:4px 0 18px">${ICON.plus}Add another item</button>
           <div class="field"><label for="note">Note</label><input class="input" id="note" name="note" placeholder="${type === 'scrap' ? 'What is being scrapped and why' : 'Optional'}"></div>
           <div class="batch-total" id="total"></div>
-          <button class="btn block ${cfg.btnClass}" type="submit">${ICON[cfg.icon]}${cfg.button}</button>
+          <button class="btn block ${cfg.btnClass}" type="submit">${ICON[cfg.icon]}${session && session.length ? (sIdx < session.length - 1 ? 'Pack this order & go to next' : 'Pack this order') : cfg.button}</button>
         </form>
         <div class="card">
           <div class="card-head"><h2>Recent</h2><a href="#/history?type=${type}">View all</a></div>
@@ -1055,6 +1106,13 @@
         const units = created.reduce((s, m) => s + Math.abs(m.qty_change), 0);
         const ref = reference ? `${reference}: ` : '';
         toast(`${ref}${created.length} item${created.length > 1 ? 's' : ''} ${cfg.verb} (${fmtN(units)} units)`);
+        if (session && session.length) {
+          // Move on to the next order that still has something to pack.
+          const next = session.findIndex((id, n) => n > sIdx && ['open', 'partly_packed'].includes(orderById.get(id).progress));
+          if (next >= 0) location.hash = `#/ship?orders=${session.join(',')}&i=${next}`;
+          else { toast('That was the last order in this list. Check the pick list for anything left.'); refresh(); }
+          return;
+        }
         if (params.toString()) location.hash = '#/' + type; else refresh();
         if (orderId) openOrder(orderId);
       } catch (ex) {
@@ -1072,46 +1130,106 @@
   async function viewOrders(view, params, isStale) {
     const orders = await store.listOrders();
     if (isStale()) return;
+    const canShip = can('ship'), admin = can('manage_products');
+    const canSelect = canShip || admin;
     const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all'].includes(params.get('show')) ? params.get('show') : 'topack' };
-    const toPack = orders.filter((o) => o.progress === 'open' || o.progress === 'partly_packed').length;
+    const isOpen = (o) => o.progress === 'open' || o.progress === 'partly_packed';
+    const toPack = orders.filter(isOpen).length;
+    const byId = new Map(orders.map((o) => [o.id, o]));
+    const selected = new Set();
+    let shown = [];
     view.innerHTML = pageHead('Orders', 'Orders imported from ShipStation. Pack against an order to record exactly which stock went to it.',
-      can('ship') ? `<button class="btn primary" id="imp">${ICON.upload}Import orders</button>` : '') + `
+      canShip ? `<button class="btn primary" id="imp">${ICON.upload}Import orders</button>` : '') + `
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search order number or event…"></div>
           <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button></div>
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
         </div>
+        ${canSelect ? `<div class="bulk-bar" id="bulk" hidden>
+          <label class="check"><input type="checkbox" id="sel-all"> <span id="sel-count"></span></label>
+          <span class="spacer"></span>
+          ${canShip ? `<button class="btn sm primary" id="bulk-pack">${ICON.ship}Pack selected</button>` : ''}
+          ${admin ? '<button class="btn sm danger" id="bulk-del">Delete</button>' : ''}
+          <button class="btn sm" id="bulk-clear">Clear</button>
+        </div>` : ''}
         <div class="table-wrap"><table class="orders-table">
-          <thead><tr><th>Order</th><th>Date</th><th>Event</th><th class="num">Packed</th><th>Status</th></tr></thead>
+          <thead><tr>${canSelect ? '<th class="cb"><input type="checkbox" id="sel-head" aria-label="Select all"></th>' : ''}<th>Order</th><th>Date</th><th>Event</th><th class="num">Packed</th><th>Status</th></tr></thead>
           <tbody id="rows"></tbody>
         </table></div>
       </div>`;
     $('#q').value = f.q;
+    const cols = canSelect ? 6 : 5;
+
+    // Selection bar: what's ticked and what can be done with it.
+    const syncBulk = () => {
+      if (!canSelect) return;
+      const n = selected.size, packable = [...selected].filter((id) => isOpen(byId.get(id))).length;
+      $('#bulk').hidden = n === 0;
+      $('#sel-count').textContent = n ? `${fmtN(n)} selected` : '';
+      const all = shown.length > 0 && shown.every((o) => selected.has(o.id));
+      $('#sel-all').checked = all; $('#sel-head').checked = all;
+      $('#sel-head').indeterminate = n > 0 && !all;
+      const bp = $('#bulk-pack');
+      if (bp) { bp.disabled = !packable; bp.innerHTML = `${ICON.ship}Pack ${packable && packable !== n ? `${fmtN(packable)} of ${fmtN(n)}` : 'selected'}`; }
+      $$('#rows tr[data-order]').forEach((tr) => tr.classList.toggle('selected', selected.has(tr.dataset.order)));
+    };
+    const toggleAll = (on) => { shown.forEach((o) => (on ? selected.add(o.id) : selected.delete(o.id))); $$('#rows .row-cb').forEach((c) => (c.checked = on)); syncBulk(); };
+
     const draw = () => {
       $$('#show button').forEach((b) => b.classList.toggle('on', b.dataset.v === f.show));
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-      const rows = orders.filter((o) => {
-        if (f.show === 'topack' && !(o.progress === 'open' || o.progress === 'partly_packed')) return false;
+      shown = orders.filter((o) => {
+        if (f.show === 'topack' && !isOpen(o)) return false;
         if (f.show === 'packed' && o.progress !== 'packed') return false;
         if (f.show === 'cancelled' && o.progress !== 'cancelled') return false;
         const hay = [o.order_number, o.event, o.country].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
-      });
-      $('#count').textContent = `${fmtN(rows.length)} order${rows.length === 1 ? '' : 's'}`;
-      $('#rows').innerHTML = rows.length ? rows.slice(0, 500).map((o) => `
+      }).slice(0, 500);
+      // Only orders you can see stay selected, so nothing hidden is deleted or packed by surprise.
+      const visible = new Set(shown.map((o) => o.id));
+      [...selected].forEach((id) => { if (!visible.has(id)) selected.delete(id); });
+      $('#count').textContent = `${fmtN(shown.length)} order${shown.length === 1 ? '' : 's'}`;
+      $('#rows').innerHTML = shown.length ? shown.map((o) => `
         <tr class="clickable" data-order="${esc(o.id)}">
+          ${canSelect ? `<td class="cb"><input type="checkbox" class="row-cb" data-id="${esc(o.id)}" ${selected.has(o.id) ? 'checked' : ''} aria-label="Select ${esc(o.order_number)}"></td>` : ''}
           <td><div class="main-line">${orderLink(o.id, o.order_number)}</div><div class="sub-line">${fmtN(o.line_count)} item${o.line_count === 1 ? '' : 's'}${o.unmatched_lines ? ` · <span class="bad">${fmtN(o.unmatched_lines)} to match</span>` : ''}</div></td>
           <td>${o.order_date ? fmtDay(o.order_date) : '—'}</td>
           <td class="wrap">${esc(o.event || '—')}</td>
           <td class="num">${fmtN(o.shipped)} <span class="sub-line" style="display:inline">/ ${fmtN(o.requested)}</span></td>
-          <td>${progressBadge(o)}</td></tr>`).join('') + (rows.length > 500 ? '<tr><td colspan="5"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>' : '')
-        : `<tr><td colspan="5"><div class="empty"><strong>${orders.length ? 'No orders here' : 'No orders yet'}</strong>${orders.length ? 'Try a different filter or search.' : (can('ship') ? 'Export orders from ShipStation as CSV and use Import orders.' : 'Orders appear here once someone imports them from ShipStation.')}</div></td></tr>`;
-      $$('tr[data-order]').forEach((tr) => (tr.onclick = () => openOrder(tr.dataset.order)));
+          <td>${progressBadge(o)}</td></tr>`).join('') + (orders.length > 500 && shown.length === 500 ? `<tr><td colspan="${cols}"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>` : '')
+        : `<tr><td colspan="${cols}"><div class="empty"><strong>${orders.length ? 'No orders here' : 'No orders yet'}</strong>${orders.length ? 'Try a different filter or search.' : (canShip ? 'Export orders from ShipStation as CSV and use Import orders.' : 'Orders appear here once someone imports them from ShipStation.')}</div></td></tr>`;
+      $$('tr[data-order]').forEach((tr) => (tr.onclick = (e) => { if (!e.target.closest('.cb')) openOrder(tr.dataset.order); }));
+      $$('#rows td.cb').forEach((td) => (td.onclick = (e) => { if (e.target.tagName !== 'INPUT') { const c = $('input', td); c.checked = !c.checked; c.onchange(); } }));
+      $$('#rows .row-cb').forEach((c) => (c.onchange = () => { c.checked ? selected.add(c.dataset.id) : selected.delete(c.dataset.id); syncBulk(); }));
+      syncBulk();
     };
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
     $$('#show button').forEach((b) => (b.onclick = () => { f.show = b.dataset.v; draw(); }));
     if ($('#imp')) $('#imp').onclick = openOrderImport;
+    if (canSelect) {
+      $('#sel-head').onchange = (e) => toggleAll(e.target.checked);
+      $('#sel-all').onchange = (e) => toggleAll(e.target.checked);
+      $('#bulk-clear').onclick = () => { selected.clear(); $$('#rows .row-cb').forEach((c) => (c.checked = false)); syncBulk(); };
+      const bp = $('#bulk-pack');
+      if (bp) bp.onclick = () => {
+        const ids = shown.filter((o) => selected.has(o.id) && isOpen(o)).map((o) => o.id);
+        if (ids.length) location.hash = `#/ship?orders=${ids.join(',')}`;
+      };
+      const bd = $('#bulk-del');
+      if (bd) bd.onclick = () => {
+        const list = shown.filter((o) => selected.has(o.id));
+        const packed = list.filter((o) => o.shipped !== 0 || o.last_shipped_at).length;
+        confirmModal(`Delete ${fmtN(list.length)} order${list.length === 1 ? '' : 's'}?`,
+          `Use this for orders imported by mistake. Importing the file again brings them back.${packed ? ` ${fmtN(packed)} already ha${packed === 1 ? 's' : 've'} stock packed and will be kept (cancel those instead).` : ''}`,
+          'Delete', 'out-btn', async () => {
+            let ok = 0, kept = 0;
+            for (const o of list) { try { await store.deleteOrder(o.id); ok++; } catch (e) { kept++; } }
+            toast(`${fmtN(ok)} order${ok === 1 ? '' : 's'} deleted${kept ? `, ${fmtN(kept)} kept because stock was already packed` : ''}`);
+            refresh();
+          });
+      };
+    }
     draw();
     if (params.get('open')) openOrder(params.get('open'));
   }
