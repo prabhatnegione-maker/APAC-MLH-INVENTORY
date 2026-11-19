@@ -1,0 +1,309 @@
+-- =====================================================================
+--  Warehouse Inventory — database schema for Supabase (Postgres)
+--
+--  HOW TO USE: Supabase dashboard → SQL Editor → New query →
+--  paste this whole file → Run. Run it once on a fresh project.
+--
+--  Design:
+--   * items      = what you stock (code, name, category, model, reorder level)
+--   * movements  = the ledger. Every stock change is one row. Rows can never
+--                  be edited or deleted; mistakes are fixed with a reversal.
+--   * stock_levels (view) = stock on hand = sum of all ledger rows per item.
+--   * All stock changes go through the functions below, which lock the item,
+--     check the rules (e.g. no stock-out below zero) and write the ledger row.
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------------
+create table public.items (
+  id            uuid primary key default gen_random_uuid(),
+  sku           text not null check (btrim(sku) <> ''),
+  name          text not null check (btrim(name) <> ''),
+  category      text not null check (category in ('devices', 'print', 'consumables')),
+  model_number  text,
+  unit          text not null default 'pcs' check (btrim(unit) <> ''),
+  reorder_level integer not null default 0 check (reorder_level >= 0),
+  notes         text,
+  is_active     boolean not null default true,
+  created_at    timestamptz not null default now(),
+  created_by    uuid default auth.uid()
+);
+create unique index items_sku_unique on public.items (lower(sku));
+
+create table public.movements (
+  id               bigint generated always as identity primary key,
+  item_id          uuid not null references public.items(id),
+  type             text not null check (type in ('opening', 'in', 'out', 'adjust', 'reversal')),
+  qty_change       integer not null check (qty_change <> 0),
+  balance_after    integer not null check (balance_after >= 0),
+  reason           text,
+  reference        text,
+  note             text,
+  reverses_id      bigint references public.movements(id),
+  created_at       timestamptz not null default now(),
+  created_by       uuid default auth.uid(),
+  created_by_email text
+);
+create index movements_item_idx    on public.movements (item_id, created_at desc);
+create index movements_created_idx on public.movements (created_at desc);
+create unique index movements_one_opening  on public.movements (item_id) where type = 'opening';
+create unique index movements_one_reversal on public.movements (reverses_id) where reverses_id is not null;
+
+-- The ledger is append-only.
+create function public.prevent_ledger_changes() returns trigger
+language plpgsql as $$
+begin
+  raise exception 'Ledger entries cannot be edited or deleted. Use a reversal instead.';
+end $$;
+
+create trigger movements_append_only
+  before update or delete on public.movements
+  for each row execute function public.prevent_ledger_changes();
+
+-- ---------------------------------------------------------------------
+-- Stock view
+-- ---------------------------------------------------------------------
+create view public.stock_levels with (security_invoker = true) as
+select
+  i.*,
+  coalesce(sum(m.qty_change), 0)::int as on_hand,
+  max(m.created_at)                   as last_movement_at,
+  case
+    when coalesce(sum(m.qty_change), 0) <= 0              then 'out'
+    when coalesce(sum(m.qty_change), 0) <= i.reorder_level then 'low'
+    else 'ok'
+  end as status
+from public.items i
+left join public.movements m on m.item_id = i.id
+group by i.id;
+
+-- ---------------------------------------------------------------------
+-- Business rules (functions)
+-- ---------------------------------------------------------------------
+create function public._require_user() returns void
+language plpgsql stable as $$
+begin
+  if auth.uid() is null then
+    raise exception 'You must be signed in.';
+  end if;
+end $$;
+
+create function public._balance(p_item_id uuid) returns integer
+language sql stable as $$
+  select coalesce(sum(qty_change), 0)::int from public.movements where item_id = p_item_id;
+$$;
+
+-- Record a stock movement.
+--   p_type 'opening' | 'in' | 'out' : p_quantity = how many units (> 0)
+--   p_type 'adjust'                 : p_quantity = the quantity physically counted
+create function public.record_movement(
+  p_item_id   uuid,
+  p_type      text,
+  p_quantity  integer,
+  p_reason    text default null,
+  p_reference text default null,
+  p_note      text default null
+) returns public.movements
+language plpgsql security definer set search_path = public as $$
+declare
+  v_item    public.items;
+  v_balance integer;
+  v_change  integer;
+  v_reason  text := nullif(btrim(p_reason), '');
+  v_ref     text := nullif(btrim(p_reference), '');
+  v_note    text := nullif(btrim(p_note), '');
+  v_row     public.movements;
+begin
+  perform public._require_user();
+
+  -- Lock the item so two people can't take the last unit at the same time.
+  select * into v_item from public.items where id = p_item_id for update;
+  if not found then
+    raise exception 'Please choose an item.';
+  end if;
+  if not v_item.is_active then
+    raise exception '"%" is archived. Restore it before recording stock.', v_item.name;
+  end if;
+  if p_quantity is null then
+    raise exception 'Quantity is required.';
+  end if;
+
+  v_balance := public._balance(p_item_id);
+
+  if p_type = 'opening' then
+    if exists (select 1 from public.movements where item_id = p_item_id) then
+      raise exception 'Opening stock for "%" is already set. Use Stock In or a count adjustment instead.', v_item.name;
+    end if;
+    if p_quantity <= 0 then raise exception 'Opening quantity must be more than 0.'; end if;
+    v_change := p_quantity;
+
+  elsif p_type = 'in' then
+    if p_quantity <= 0 then raise exception 'Quantity must be more than 0.'; end if;
+    v_change := p_quantity;
+
+  elsif p_type = 'out' then
+    if p_quantity <= 0 then raise exception 'Quantity must be more than 0.'; end if;
+    if v_reason is null then raise exception 'Please choose a reason for this stock out.'; end if;
+    if v_reason = 'Customer order' and v_ref is null then
+      raise exception 'Order number is required for customer orders.';
+    end if;
+    if p_quantity > v_balance then
+      raise exception 'Not enough stock for "%": % % available, % requested.',
+        v_item.name, v_balance, v_item.unit, p_quantity;
+    end if;
+    v_change := -p_quantity;
+
+  elsif p_type = 'adjust' then
+    if p_quantity < 0 then raise exception 'Counted quantity cannot be negative.'; end if;
+    v_change := p_quantity - v_balance;
+    if v_change = 0 then
+      raise exception 'Counted quantity matches the system stock (%). Nothing to adjust.', v_balance;
+    end if;
+    v_reason := coalesce(v_reason, 'Physical count');
+
+  else
+    raise exception 'Unknown entry type "%".', p_type;
+  end if;
+
+  insert into public.movements
+    (item_id, type, qty_change, balance_after, reason, reference, note, created_by, created_by_email)
+  values
+    (p_item_id, p_type, v_change, v_balance + v_change, v_reason, v_ref, v_note, auth.uid(), auth.jwt() ->> 'email')
+  returning * into v_row;
+
+  return v_row;
+end $$;
+
+-- Undo a ledger entry by adding an equal and opposite entry.
+create function public.reverse_movement(p_movement_id bigint, p_note text default null)
+returns public.movements
+language plpgsql security definer set search_path = public as $$
+declare
+  v_orig    public.movements;
+  v_item    public.items;
+  v_balance integer;
+  v_row     public.movements;
+begin
+  perform public._require_user();
+
+  select * into v_orig from public.movements where id = p_movement_id;
+  if not found then raise exception 'Entry not found.'; end if;
+  if v_orig.type = 'reversal' then raise exception 'A reversal cannot itself be reversed.'; end if;
+
+  select * into v_item from public.items where id = v_orig.item_id for update;
+
+  if exists (select 1 from public.movements where reverses_id = v_orig.id) then
+    raise exception 'This entry has already been reversed.';
+  end if;
+
+  v_balance := public._balance(v_orig.item_id);
+  if v_balance - v_orig.qty_change < 0 then
+    raise exception 'Cannot reverse: "%" would go below zero (% % in stock).', v_item.name, v_balance, v_item.unit;
+  end if;
+
+  insert into public.movements
+    (item_id, type, qty_change, balance_after, reason, reference, note, reverses_id, created_by, created_by_email)
+  values
+    (v_orig.item_id, 'reversal', -v_orig.qty_change, v_balance - v_orig.qty_change,
+     'Reversal of entry #' || v_orig.id, v_orig.reference, nullif(btrim(p_note), ''), v_orig.id,
+     auth.uid(), auth.jwt() ->> 'email')
+  returning * into v_row;
+
+  return v_row;
+end $$;
+
+-- Add a new item, optionally with its day-0 opening stock, in one step.
+create function public.create_item(
+  p_sku           text,
+  p_name          text,
+  p_category      text,
+  p_model_number  text default null,
+  p_unit          text default 'pcs',
+  p_reorder_level integer default 0,
+  p_notes         text default null,
+  p_opening_qty   integer default 0
+) returns public.items
+language plpgsql security definer set search_path = public as $$
+declare
+  v_item public.items;
+begin
+  perform public._require_user();
+
+  if nullif(btrim(p_sku), '') is null then raise exception 'Item code (SKU) is required.'; end if;
+  if nullif(btrim(p_name), '') is null then raise exception 'Item name is required.'; end if;
+  if p_category not in ('devices', 'print', 'consumables') or p_category is null then
+    raise exception 'Category must be one of: Devices, Print material, Consumables.';
+  end if;
+  if coalesce(p_reorder_level, 0) < 0 then raise exception 'Reorder level cannot be negative.'; end if;
+  if coalesce(p_opening_qty, 0) < 0 then raise exception 'Opening quantity cannot be negative.'; end if;
+  if exists (select 1 from public.items where lower(sku) = lower(btrim(p_sku))) then
+    raise exception 'An item with code "%" already exists.', btrim(p_sku);
+  end if;
+
+  insert into public.items (sku, name, category, model_number, unit, reorder_level, notes)
+  values (btrim(p_sku), btrim(p_name), p_category, nullif(btrim(p_model_number), ''),
+          coalesce(nullif(btrim(p_unit), ''), 'pcs'), coalesce(p_reorder_level, 0), nullif(btrim(p_notes), ''))
+  returning * into v_item;
+
+  if coalesce(p_opening_qty, 0) > 0 then
+    perform public.record_movement(v_item.id, 'opening', p_opening_qty);
+  end if;
+
+  return v_item;
+end $$;
+
+-- Bulk import for day 0. All rows succeed, or nothing is saved.
+create function public.import_items(p_rows jsonb) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  v_row jsonb;
+  v_idx bigint;
+begin
+  perform public._require_user();
+  if p_rows is null or jsonb_array_length(p_rows) = 0 then
+    raise exception 'The file has no item rows.';
+  end if;
+
+  for v_row, v_idx in select value, ordinality from jsonb_array_elements(p_rows) with ordinality loop
+    begin
+      perform public.create_item(
+        v_row ->> 'sku',
+        v_row ->> 'name',
+        v_row ->> 'category',
+        v_row ->> 'model_number',
+        v_row ->> 'unit',
+        coalesce(nullif(v_row ->> 'reorder_level', '')::int, 0),
+        v_row ->> 'notes',
+        coalesce(nullif(v_row ->> 'opening_qty', '')::int, 0)
+      );
+    exception when others then
+      raise exception 'Row %: %', v_idx, sqlerrm;
+    end;
+  end loop;
+
+  return jsonb_array_length(p_rows);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Security: only signed-in users; stock only changes through functions
+-- ---------------------------------------------------------------------
+alter table public.items     enable row level security;
+alter table public.movements enable row level security;
+
+create policy "signed-in users can view items"     on public.items     for select to authenticated using (true);
+create policy "signed-in users can edit items"     on public.items     for update to authenticated using (true) with check (true);
+create policy "signed-in users can view movements" on public.movements for select to authenticated using (true);
+
+revoke all on public.items, public.movements, public.stock_levels from anon, authenticated;
+grant select on public.items, public.movements, public.stock_levels to authenticated;
+-- Item code is permanent; everything else on an item can be edited.
+grant update (name, category, model_number, unit, reorder_level, notes, is_active) on public.items to authenticated;
+
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.record_movement(uuid, text, integer, text, text, text) to authenticated;
+grant execute on function public.reverse_movement(bigint, text) to authenticated;
+grant execute on function public.create_item(text, text, text, text, text, integer, text, integer) to authenticated;
+grant execute on function public.import_items(jsonb) to authenticated;
