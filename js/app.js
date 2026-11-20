@@ -195,8 +195,8 @@
       <div class="app">
         <aside class="sidebar">
           ${CFG.LOGO_URL
-            ? `<a href="#/dashboard" class="brand brand-img" title="Go to dashboard"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)} – home"><small>Inventory</small></a>`
-            : `<a href="#/dashboard" class="brand" title="Go to dashboard"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>Inventory</small></div></a>`}
+            ? `<a href="#/dashboard" class="brand brand-img" title="Go to dashboard"><img src="${esc(CFG.LOGO_URL)}" alt="${esc(company)} – home"><small>APAC Inventory</small></a>`
+            : `<a href="#/dashboard" class="brand" title="Go to dashboard"><div class="brand-mark">${LOGO}</div><div>${esc(company)}<small>APAC Inventory</small></div></a>`}
           <button type="button" class="menu-btn" id="menu-btn" aria-label="Menu">${ICON.menu}<span id="menu-cur">Menu</span></button>
           <nav class="nav">
             ${NAV.filter((n) => n === 'sep' || !n.perm || can(n.perm)).filter((n, i, arr) => n !== 'sep' || (arr[i - 1] && arr[i - 1] !== 'sep' && arr[i + 1]))
