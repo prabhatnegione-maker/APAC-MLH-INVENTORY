@@ -9,6 +9,8 @@ Newest first. Database changes list the migration that applies them to the live 
   Dark, or Match my device) or the **sun/moon button** next to your name in the sidebar. Saved on each
   device, so every person chooses their own. No database change.
   (Briefly, dark was the default; changed the same evening at the product owner's request.)
+- **Favicon restored** to the original black square with a white box outline (the red parcel icon from
+  2026-11-19 is gone). Icon links carry `?v=2` so browsers pick up the change.
 - Sidebar label under the logo now reads **APAC Inventory**.
 
 ## 2026-11-20 (later)

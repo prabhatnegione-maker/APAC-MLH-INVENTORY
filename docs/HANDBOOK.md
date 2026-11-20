@@ -84,7 +84,8 @@ js/store.js                   data layer with two interchangeable stores:
                                 LocalStore    — demo mode, saves in the browser (no keys in config)
                                 SupabaseStore — live mode, talks to Supabase
 js/app.js                     every screen, form and button
-assets/                       logo, favicon
+assets/                       logo, favicon (black rounded square with a white box outline; favicon.ico at the root.
+                              If you change it, bump the ?v= number on the icon links in index.html)
 supabase/schema.sql           the complete database for a FRESH install
 supabase/migrations/NNN_*.sql upgrades for an existing database (run in order)
 supabase/seed_products.sql    the global product list (303 SKUs, apparel removed)
