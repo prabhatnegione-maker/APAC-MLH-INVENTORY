@@ -57,6 +57,7 @@
     camera: P('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13.5" r="3.5"/>'),
     tag: P('<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
     menu: P('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+    settings: P('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>'),
     orders: P('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>'),
     ship: P('<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'),
     inward: P('<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M3 14v5a2 2 0 002 2h14a2 2 0 002-2v-5"/>'),
@@ -148,6 +149,8 @@
     { path: 'history', label: 'History', icon: 'history' },
     { path: 'import', label: 'Import items', icon: 'upload', perm: 'manage_items' },
     { path: 'team', label: 'Team', icon: 'users', perm: 'manage_users' },
+    'sep',
+    { path: 'settings', label: 'Settings', icon: 'settings' },
   ];
   const ROUTE_PERM = { ship: 'ship', inward: 'inward', scrap: 'scrap', import: 'manage_items', team: 'manage_users' };
   const ROUTES = {
@@ -161,6 +164,7 @@
     history: viewHistory,
     import: viewImport,
     team: viewTeam,
+    settings: viewSettings,
   };
 
   function parseHash() {
@@ -1454,6 +1458,54 @@
   }
 
   // ------------------------------------------------------------ History
+  // ---------- Appearance (per device; stored in localStorage "apac-theme") ----------
+  // The same key is read by the small script in index.html before the page draws.
+  const THEME_KEY = 'apac-theme';
+  const THEMES = [
+    { key: 'dark', label: 'Dark', note: 'Night Shift. Easy on the eyes.' },
+    { key: 'light', label: 'Light', note: 'Bright white, the original look.' },
+    { key: 'system', label: 'Match my device', note: 'Follows your phone or computer setting.' },
+  ];
+  const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'dark'; } catch (e) { return 'dark'; } };
+  const darkMQ = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+  function applyTheme(choice) {
+    const t = choice === 'system' ? (darkMQ && darkMQ.matches ? 'dark' : 'light') : choice;
+    document.documentElement.setAttribute('data-theme', t);
+    const m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'dark' ? '#0d1117' : '#ffffff');
+  }
+  applyTheme(getTheme());
+  if (darkMQ) {
+    const onSys = () => { if (getTheme() === 'system') applyTheme('system'); };
+    if (darkMQ.addEventListener) darkMQ.addEventListener('change', onSys); else if (darkMQ.addListener) darkMQ.addListener(onSys);
+  }
+
+  async function viewSettings(view) {
+    const prev = (k) => k === 'system'
+      ? `<div class="tprev system"><div class="half tprev light" style="border:0;height:auto"><i class="tp-side"></i><div class="tp-main"><i class="tp-bar"></i><i class="tp-card"></i></div></div><div class="half tprev dark" style="border:0;height:auto"><i class="tp-side"></i><div class="tp-main"><i class="tp-bar"></i><i class="tp-card"></i></div></div></div>`
+      : `<div class="tprev ${k}"><i class="tp-side"></i><div class="tp-main"><i class="tp-bar"></i><i class="tp-card"></i></div></div>`;
+    const draw = () => {
+      const cur = getTheme();
+      view.innerHTML = pageHead('Settings', 'Personal settings for this device.') + `
+        <div class="card">
+          <div class="card-head"><h2>Appearance</h2></div>
+          <div class="card-pad">
+            <div class="theme-opts" role="radiogroup" aria-label="Appearance">
+              ${THEMES.map((t) => `<button type="button" class="theme-opt${t.key === cur ? ' on' : ''}" role="radio" aria-checked="${t.key === cur}" data-theme-opt="${t.key}">
+                ${prev(t.key)}<b>${esc(t.label)}<span class="tick"></span></b><small>${esc(t.note)}</small></button>`).join('')}
+            </div>
+            <p class="hint" style="margin:14px 0 0;color:var(--text-3);font-size:12.5px">Saved on this device only, so each person (and each phone or computer) can choose their own.</p>
+          </div>
+        </div>`;
+      $$('[data-theme-opt]', view).forEach((b) => b.onclick = () => {
+        try { localStorage.setItem(THEME_KEY, b.dataset.themeOpt); } catch (e) {}
+        applyTheme(b.dataset.themeOpt);
+        draw();
+      });
+    };
+    draw();
+  }
+
   async function viewHistory(view, params, isStale) {
     const f = { q: '', type: params.get('type') || '', from: '', to: '' };
     const admin = can('reverse');

@@ -2,6 +2,12 @@
 
 Newest first. Database changes list the migration that applies them to the live project.
 
+## 2026-11-20 (evening)
+- **Dark theme ("Night Shift") is now the default look**, picked from three theme previews.
+- **New Settings page → Appearance:** Dark, Light (the original look) or Match my device. Saved on each
+  device, so every person chooses their own. No database change.
+- Sidebar label under the logo now reads **APAC Inventory**.
+
 ## 2026-11-20 (later)
 - **Ship-to details on orders** (migration `008_order_addresses`): name, address, city, state, PIN and
   phone are imported from the ShipStation CSV and shown at the top of each order and on the packing

@@ -4,11 +4,20 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Inventory</title>
+  <script>
+    /* Apply the saved appearance before anything draws (no white flash). Default: dark. */
+    (function () {
+      var t = 'dark';
+      try { t = localStorage.getItem('apac-theme') || 'dark'; } catch (e) {}
+      if (t === 'system') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
   <link rel="icon" href="favicon.ico" sizes="48x48" />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32" />
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
-  <meta name="theme-color" content="#ffffff" />
+  <meta name="theme-color" content="#0d1117" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>

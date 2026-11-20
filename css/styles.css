@@ -367,6 +367,79 @@ tbody tr.selected td { background: var(--accent-soft); }
 .sess-ship { padding: 14px 16px 2px; border-bottom: 1px solid var(--border); }
 #ship-to-box:empty { display: none; }
 
+/* ---------- Dark theme ("Night Shift") ----------
+   Applied when <html data-theme="dark">. The choice is made in Settings → Appearance
+   and stored per device (localStorage "apac-theme": dark | light | system). */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --surface: #151b25;
+  --surface-2: #1b2230;
+  --border: #252e3d;
+  --border-strong: #334054;
+  --text: #e8edf5;
+  --text-2: #b4bfcf;
+  --text-3: #7d8899;
+  --accent: #6ea8ff;
+  --accent-soft: rgba(110, 168, 255, .14);
+  --accent-text: #8bb9ff;
+  --ok: #3fd18a;
+  --ok-soft: rgba(63, 209, 138, .13);
+  --low: #f5b544;
+  --low-soft: rgba(245, 181, 68, .13);
+  --out: #ff6b5e;
+  --out-soft: rgba(255, 107, 94, .13);
+  --shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 8px 24px rgba(0, 0, 0, .25);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, .5);
+  --radius: 14px;
+}
+html[data-theme="dark"] body { background: radial-gradient(1200px 500px at 70% -10%, rgba(110, 168, 255, .10), transparent 60%) fixed, var(--bg); }
+html[data-theme="dark"] .brand-img img, html[data-theme="dark"] .login-logo { background: #fff; padding: 6px 10px; border-radius: 10px; box-sizing: content-box; }
+html[data-theme="dark"] .nav a.active { box-shadow: inset 3px 0 0 var(--accent); }
+html[data-theme="dark"] .btn { background: var(--surface-2); }
+html[data-theme="dark"] .btn:hover { background: #222b3b; }
+html[data-theme="dark"] .btn.primary { background: var(--accent); border-color: var(--accent); color: #0d1117; }
+html[data-theme="dark"] .btn.primary:hover { background: #8bb9ff; }
+html[data-theme="dark"] .btn.out-btn { background: var(--out); border-color: var(--out); color: #1a0806; }
+html[data-theme="dark"] .btn.in-btn { background: var(--ok); border-color: var(--ok); color: #04170d; }
+html[data-theme="dark"] .btn.link { background: none; }
+html[data-theme="dark"] .input, html[data-theme="dark"] .select { background: var(--surface-2); }
+html[data-theme="dark"] .input:focus, html[data-theme="dark"] .select:focus { box-shadow: 0 0 0 3px rgba(110, 168, 255, .22); }
+html[data-theme="dark"] .kpi-value { color: #fff; }
+html[data-theme="dark"] .kpi.warn .kpi-value { color: var(--low); }
+html[data-theme="dark"] .kpi.bad .kpi-value { color: var(--out); }
+html[data-theme="dark"] .cat-icon { background: var(--accent-soft); border-color: transparent; }
+html[data-theme="dark"] .cat-icon svg { color: var(--accent-text); }
+html[data-theme="dark"] th { background: #121822; }
+html[data-theme="dark"] .toast { background: #e8edf5; color: #0d1117; }
+html[data-theme="dark"] .step .n { background: var(--accent); color: #0d1117; }
+html[data-theme="dark"] .overlay { background: rgba(0, 0, 0, .6); }
+html[data-theme="dark"] .seg button.on { background: #273044; }
+html[data-theme="dark"] img.thumb, html[data-theme="dark"] .photo-box img { background: #fff; }
+
+/* ---------- Settings → Appearance ---------- */
+.theme-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.theme-opt { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1.5px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; text-align: left; color: var(--text); transition: border-color .15s, box-shadow .15s; }
+.theme-opt:hover { border-color: var(--border-strong); }
+.theme-opt.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.theme-opt b { font-weight: 600; display: flex; align-items: center; justify-content: space-between; }
+.theme-opt small { color: var(--text-3); font-size: 12px; }
+.theme-opt .tick { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center; }
+.theme-opt.on .tick { border-color: var(--accent); background: var(--accent); }
+.theme-opt.on .tick::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--surface); }
+.tprev { height: 74px; border-radius: 8px; display: grid; grid-template-columns: 28% 1fr; overflow: hidden; border: 1px solid rgba(127, 127, 127, .25); }
+.tprev i { display: block; }
+.tprev .tp-main { padding: 9px; display: flex; flex-direction: column; gap: 6px; }
+.tprev .tp-bar { height: 7px; border-radius: 4px; width: 60%; }
+.tprev .tp-card { flex: 1; border-radius: 5px; }
+.tprev.light .tp-side { background: #fff; border-right: 1px solid #e6e8ec; } .tprev.light .tp-main { background: #f6f7f9; }
+.tprev.light .tp-bar { background: #111827; } .tprev.light .tp-card { background: #fff; border: 1px solid #e6e8ec; }
+.tprev.dark .tp-side { background: #151b25; border-right: 1px solid #252e3d; } .tprev.dark .tp-main { background: #0d1117; }
+.tprev.dark .tp-bar { background: #6ea8ff; } .tprev.dark .tp-card { background: #151b25; border: 1px solid #252e3d; }
+.tprev.system { grid-template-columns: 1fr 1fr; }
+.tprev.system .half { display: grid; grid-template-columns: 34% 1fr; }
+@media (max-width: 640px) { .theme-opts { grid-template-columns: 1fr; } .tprev { height: 56px; } }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .kpis, .cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -36,6 +36,18 @@ rather than on screen by default.
 | Packing & shipping / Inward / Scrap | Multi-item entry forms (Packing can be linked to one or several orders). |
 | History | Every entry ever made, filters, export, admin reversal. |
 | Import items, Team | Day-0 spreadsheet import; users and permissions (admins). |
+| Settings | **Appearance**: Dark (default), Light, or Match my device. Saved per device, so everyone chooses their own. |
+
+### Appearance (themes)
+
+- Two looks share one stylesheet. **Light** is the plain `:root` colour variables; **Dark** ("Night Shift",
+  chosen 2026-11-20 and the default) is a block of overrides under `html[data-theme="dark"]` in
+  `css/styles.css`. Every colour in the app should come from the `--` variables so both themes stay correct;
+  if you hard-code a colour, add a dark override next to the dark block.
+- The choice is stored in the browser (`localStorage` key `apac-theme`: `dark` | `light` | `system`). Nothing
+  is stored in the database. A tiny script in `index.html` applies it before the page draws (no white flash);
+  `applyTheme()` in `app.js` applies it when changed in Settings and follows the device if *Match my device*.
+- In dark mode the MLH logo sits on a small white tile because its lettering is black.
 
 ## 2. The live system
 
@@ -60,7 +72,7 @@ No build step. Plain HTML, CSS and JavaScript, served as static files.
 
 ```
 index.html                    loads everything
-css/styles.css                all styling (desktop + phone layouts at the bottom)
+css/styles.css                all styling (light colours in :root, dark theme block, phone layouts at the bottom)
 js/config.js                  settings (keys, name, logo)
 js/logic.js                   the inventory rules in JavaScript: used by demo mode and for instant
                               form checks. Mirrors the database rules.
