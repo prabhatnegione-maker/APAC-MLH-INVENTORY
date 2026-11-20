@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Inventory</title>
   <script>
-    /* Apply the saved appearance before anything draws (no white flash). Default: dark. */
+    /* Apply the saved appearance before anything draws (no flash). Default: light (MLH colours). */
     (function () {
-      var t = 'dark';
-      try { t = localStorage.getItem('apac-theme') || 'dark'; } catch (e) {}
+      var t = 'light';
+      try { t = localStorage.getItem('apac-theme') || 'light'; } catch (e) {}
       if (t === 'system') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', t);
     })();
@@ -17,7 +17,7 @@
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32" />
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
-  <meta name="theme-color" content="#0d1117" />
+  <meta name="theme-color" content="#ffffff" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>

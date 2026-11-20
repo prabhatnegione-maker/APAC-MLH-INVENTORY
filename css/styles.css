@@ -1,27 +1,31 @@
 /* ---------- Design tokens ---------- */
 :root {
-  --bg: #f6f7f9;
+  --bg: #f4f6fb;
   --surface: #ffffff;
-  --surface-2: #f9fafb;
-  --border: #e6e8ec;
-  --border-strong: #d4d7dd;
-  --text: #111827;
-  --text-2: #4b5563;
-  --text-3: #8a919c;
-  --accent: #1853a0;      /* brand blue */
-  --accent-soft: #edf2fa;
-  --accent-text: #1853a0;
+  --surface-2: #f7f8fc;
+  --border: #e3e7f0;
+  --border-strong: #cfd6e4;
+  --text: #0e1b33;
+  --text-2: #3c4a63;
+  --text-3: #7b879c;
+  --accent: #1d5fbf;      /* MLH blue */
+  --accent-soft: #e7effc;
+  --accent-text: #1d5fbf;
   --ok: #0f9d58;
   --ok-soft: #e8f6ee;
   --low: #b45309;
   --low-soft: #fef4e2;
   --out: #d92d20;
   --out-soft: #fdecea;
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+  --radius: 14px;
+  --radius-sm: 10px;
+  --shadow: 0 1px 2px rgba(14, 27, 51, .05), 0 4px 14px rgba(14, 27, 51, .05);
   --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.14);
   --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mlh-red: #e73427;
+  --mlh-blue: #1d5fbf;
+  --mlh-yellow: #f8b92b;
+  --mlh-stripe: linear-gradient(90deg, var(--mlh-red) 0 33.3%, var(--mlh-blue) 33.3% 66.6%, var(--mlh-yellow) 66.6%);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -367,9 +371,37 @@ tbody tr.selected td { background: var(--accent-soft); }
 .sess-ship { padding: 14px 16px 2px; border-bottom: 1px solid var(--border); }
 #ship-to-box:empty { display: none; }
 
+/* ---------- Default look: "MLH Bold" (light) ----------
+   MLH red / blue / yellow accents. Scoped to "not dark" so the dark theme below stays as approved. */
+html:not([data-theme="dark"]) .sidebar { border-top: 6px solid transparent; border-image: var(--mlh-stripe) 1; }
+html:not([data-theme="dark"]) .main { position: relative; }
+html:not([data-theme="dark"]) .main::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 6px; background: var(--mlh-stripe); }
+html:not([data-theme="dark"]) .nav a { font-weight: 600; }
+html:not([data-theme="dark"]) .nav a.active { background: var(--mlh-blue); color: #fff; box-shadow: 0 4px 10px rgba(29, 95, 191, .25); }
+html:not([data-theme="dark"]) .page-head h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+html:not([data-theme="dark"]) .btn { font-weight: 650; }
+html:not([data-theme="dark"]) .btn.primary { background: var(--mlh-red); border-color: var(--mlh-red); }
+html:not([data-theme="dark"]) .btn.primary:hover { background: #c92a1f; }
+html:not([data-theme="dark"]) .kpis .kpi { border-top: 4px solid var(--mlh-blue); }
+html:not([data-theme="dark"]) .kpis .kpi:nth-child(2) { border-top-color: var(--mlh-yellow); }
+html:not([data-theme="dark"]) .kpis .kpi:nth-child(3) { border-top-color: var(--mlh-red); }
+html:not([data-theme="dark"]) .kpis .kpi:nth-child(4) { border-top-color: var(--text); }
+html:not([data-theme="dark"]) .kpi-value { font-size: 32px; font-weight: 800; }
+html:not([data-theme="dark"]) .cat-icon { background: #e7effc; border-color: transparent; }
+html:not([data-theme="dark"]) .cat-icon svg { color: var(--mlh-blue); }
+html:not([data-theme="dark"]) .cats .card:nth-child(2) .cat-icon { background: #fdecea; }
+html:not([data-theme="dark"]) .cats .card:nth-child(2) .cat-icon svg { color: var(--mlh-red); }
+html:not([data-theme="dark"]) .cats .card:nth-child(3) .cat-icon { background: #fef5e0; }
+html:not([data-theme="dark"]) .cats .card:nth-child(3) .cat-icon svg { color: #c98a00; }
+html:not([data-theme="dark"]) .cats .card:nth-child(4) .cat-icon { background: #eef0f4; }
+html:not([data-theme="dark"]) .cats .card:nth-child(4) .cat-icon svg { color: var(--text); }
+html:not([data-theme="dark"]) th { background: #f0f3fa; color: var(--text-2); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+html:not([data-theme="dark"]) .card-head h2 { font-weight: 750; }
+@media (max-width: 860px) { html:not([data-theme="dark"]) .main::before { display: none; } }
+
 /* ---------- Dark theme ("Night Shift") ----------
    Applied when <html data-theme="dark">. The choice is made in Settings → Appearance
-   and stored per device (localStorage "apac-theme": dark | light | system). */
+   and stored per device (localStorage "apac-theme": light | dark | system; default light = MLH Bold). */
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0d1117;
@@ -433,7 +465,7 @@ html[data-theme="dark"] img.thumb, html[data-theme="dark"] .photo-box img { back
 .tprev .tp-bar { height: 7px; border-radius: 4px; width: 60%; }
 .tprev .tp-card { flex: 1; border-radius: 5px; }
 .tprev.light .tp-side { background: #fff; border-right: 1px solid #e6e8ec; } .tprev.light .tp-main { background: #f6f7f9; }
-.tprev.light .tp-bar { background: #111827; } .tprev.light .tp-card { background: #fff; border: 1px solid #e6e8ec; }
+.tprev.light .tp-side { border-top: 4px solid transparent; border-image: var(--mlh-stripe) 1; } .tprev.light .tp-bar { background: #e73427; } .tprev.light .tp-card { background: #fff; border: 1px solid #e6e8ec; }
 .tprev.dark .tp-side { background: #151b25; border-right: 1px solid #252e3d; } .tprev.dark .tp-main { background: #0d1117; }
 .tprev.dark .tp-bar { background: #6ea8ff; } .tprev.dark .tp-card { background: #151b25; border: 1px solid #252e3d; }
 .tprev.system { grid-template-columns: 1fr 1fr; }

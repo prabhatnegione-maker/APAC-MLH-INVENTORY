@@ -3,9 +3,12 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-11-20 (evening)
-- **Dark theme ("Night Shift") is now the default look**, picked from three theme previews.
-- **New Settings page → Appearance:** Dark, Light (the original look) or Match my device. Saved on each
+- **New look: "MLH colours" is the default** (MLH red/blue/yellow stripe, blue active menu, red main
+  buttons, coloured dashboard cards), picked from three theme previews.
+- **Dark theme ("Night Shift")** available as the alternative: **Settings → Appearance** (MLH colours,
+  Dark, or Match my device) or the **sun/moon button** next to your name in the sidebar. Saved on each
   device, so every person chooses their own. No database change.
+  (Briefly, dark was the default; changed the same evening at the product owner's request.)
 - Sidebar label under the logo now reads **APAC Inventory**.
 
 ## 2026-11-20 (later)

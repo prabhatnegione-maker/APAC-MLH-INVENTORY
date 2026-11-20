@@ -36,17 +36,21 @@ rather than on screen by default.
 | Packing & shipping / Inward / Scrap | Multi-item entry forms (Packing can be linked to one or several orders). |
 | History | Every entry ever made, filters, export, admin reversal. |
 | Import items, Team | Day-0 spreadsheet import; users and permissions (admins). |
-| Settings | **Appearance**: Dark (default), Light, or Match my device. Saved per device, so everyone chooses their own. |
+| Settings | **Appearance**: MLH colours (default), Dark, or Match my device. Saved per device, so everyone chooses their own. A sun/moon button next to your name in the sidebar flips light/dark in one click. |
 
 ### Appearance (themes)
 
-- Two looks share one stylesheet. **Light** is the plain `:root` colour variables; **Dark** ("Night Shift",
-  chosen 2026-11-20 and the default) is a block of overrides under `html[data-theme="dark"]` in
-  `css/styles.css`. Every colour in the app should come from the `--` variables so both themes stay correct;
-  if you hard-code a colour, add a dark override next to the dark block.
-- The choice is stored in the browser (`localStorage` key `apac-theme`: `dark` | `light` | `system`). Nothing
-  is stored in the database. A tiny script in `index.html` applies it before the page draws (no white flash);
-  `applyTheme()` in `app.js` applies it when changed in Settings and follows the device if *Match my device*.
+- Two looks share one stylesheet (both chosen by the product owner on 2026-11-20):
+  - **MLH colours** ("MLH Bold", the **default**, `data-theme="light"`): the `:root` colour variables plus a
+    block scoped to `html:not([data-theme="dark"])` — red/blue/yellow stripe across the top, blue active menu
+    item, red main buttons, coloured top edges on the dashboard number cards, uppercase table headers.
+  - **Dark** ("Night Shift", `data-theme="dark"`): overrides under `html[data-theme="dark"]`.
+  Every colour should come from the `--` variables so both themes stay correct; if you hard-code a colour,
+  add a dark override next to the dark block.
+- The choice is stored in the browser (`localStorage` key `apac-theme`: `light` | `dark` | `system`; nothing
+  saved = `light`). Nothing is stored in the database. A tiny script in `index.html` applies it before the
+  page draws (no flash); `applyTheme()` in `app.js` applies it when changed (Settings or the sidebar
+  sun/moon button) and follows the device if *Match my device*.
 - In dark mode the MLH logo sits on a small white tile because its lettering is black.
 
 ## 2. The live system
