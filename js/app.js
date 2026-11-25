@@ -66,6 +66,7 @@
     scrap: P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
     cat_prizes: P('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-4.5-5.5-2S9.5 8 12 8zm0 0c1.5-3 5-4.5 5.5-2S14.5 8 12 8z"/>'),
     cat_print: P('<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
+    cat_swag: P('<path d="M8 3l-5 3 2 4 2-1v12h10V9l2 1 2-4-5-3a4 4 0 01-8 0z"/>'),
     cat_consumables: P('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/>'),
     cat_event_supplies: P('<path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/>'),
   };
@@ -357,14 +358,14 @@
           <div class="card-head"><h2>Needs attention</h2><a href="#/inventory?status=attention">View all</a></div>
           ${attention.length ? `<ul class="list">${attention.slice(0, 7).map((i) => `
             <li class="clickable" data-item="${esc(i.id)}">
-              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.sku)} · ${esc(i.kind)} · reorder at ${fmtN(i.reorder_level)}</div></div>
+              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.sku)} · ${esc(catLabel(i.category))} · reorder at ${fmtN(i.reorder_level)}</div></div>
               <div class="num">${fmtN(i.on_hand)} <span class="sub">${esc(i.unit)}</span></div>${statusBadge(i)}
             </li>`).join('')}</ul>` : '<div class="empty"><strong>All good</strong>Every item is above its reorder level.</div>'}
           ${atEvents.length ? `
           <div class="card-head" style="border-top:1px solid var(--border)"><h2>Out at events</h2><a href="#/inventory?cat=event_supplies">View all</a></div>
           <ul class="list">${atEvents.slice(0, 5).map((i) => `
             <li class="clickable" data-item="${esc(i.id)}">
-              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.kind)} · ${fmtN(i.on_hand)} in the warehouse</div></div>
+              <div class="grow"><div class="title">${esc(i.name)}</div><div class="sub">${esc(i.sku)} · ${fmtN(i.on_hand)} in the warehouse</div></div>
               <div class="num">${fmtN(i.out_at_events)} <span class="sub">${esc(i.unit)} out</span></div>
             </li>`).join('')}</ul>` : ''}
         </div>
@@ -378,17 +379,16 @@
     const stock = await store.listStock();
     const photos = await store.photoUrls(stock.map((x) => x.photo_path).filter(Boolean));
     if (isStale()) return;
-    const f = { q: '', cat: params.get('cat') || '', kind: '', status: params.get('status') || '', archived: false };
+    const f = { q: '', cat: params.get('cat') || '', status: params.get('status') || '', archived: false };
 
     view.innerHTML = pageHead('Inventory', 'Every item and how many are on hand right now',
       can('add_items') ? `<a class="btn" href="#/import">${ICON.upload}Import</a><button class="btn primary" id="add-item">${ICON.plus}Add item</button>` : '') + `
       <div class="card">
         <div class="toolbar">
-          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search name, code, kind or model…"></div>
+          <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search name, code or model…"></div>
           <div class="seg" id="cat">
             <button data-v="">All</button>${Object.entries(L.CATEGORIES).map(([k, v]) => `<button data-v="${k}">${esc(v)}</button>`).join('')}
           </div>
-          <select class="select" id="kind"></select>
           <select class="select" id="status">
             <option value="">All statuses</option><option value="attention">Needs attention</option>
             <option value="low">Low stock</option><option value="out">Out of stock</option><option value="ok">In stock</option>
@@ -406,21 +406,15 @@
       </div>`;
 
     $('#status').value = f.status;
-    const kindOptions = () => {
-      const kinds = [...new Set(stock.filter((i) => !f.cat || i.category === f.cat).map((i) => i.kind))].sort();
-      if (!kinds.includes(f.kind)) f.kind = '';
-      $('#kind').innerHTML = `<option value="">All kinds</option>${kinds.map((k) => `<option ${k === f.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}`;
-    };
     const filtered = () => {
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       return stock.filter((i) => {
         if (!f.archived && !i.is_active) return false;
         if (f.cat && i.category !== f.cat) return false;
-        if (f.kind && i.kind !== f.kind) return false;
         if (f.status === 'attention' && (i.status === 'ok' || !i.is_active)) return false;
         if (['low', 'out', 'ok'].includes(f.status) && i.status !== f.status) return false;
         if (f.status === 'away' && !(i.out_at_events > 0)) return false;
-        const hay = [i.name, i.sku, i.kind, i.model_number, i.notes].join(' ').toLowerCase();
+        const hay = [i.name, i.sku, i.model_number, i.notes, catLabel(i.category)].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
       });
     };
@@ -432,7 +426,7 @@
         <tr class="clickable" data-id="${esc(i.id)}">
           <td><div class="item-cell">${i.photo_path && photos[i.photo_path] ? `<img class="thumb" src="${esc(photos[i.photo_path])}" alt="" loading="lazy">` : `<span class="thumb thumb-empty">${ICON['cat_' + i.category] || ''}</span>`}
             <div><div class="main-line">${esc(i.name)}</div><div class="sub-line"><span class="mono">${esc(i.sku)}</span>${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></div></div></td>
-          <td><div>${esc(catLabel(i.category))}</div><div class="sub-line">${esc(i.kind)}</div></td>
+          <td>${esc(catLabel(i.category))}</td>
           <td class="num"><b>${fmtN(i.on_hand)}</b> <span class="sub-line">${esc(i.unit)}</span>${i.out_at_events ? `<div class="sub-line" style="color:var(--accent-text)">+${fmtN(i.out_at_events)} at events</div>` : ''}</td>
           <td class="num">${fmtN(i.reorder_level)}</td>
           <td>${statusBadge(i)}</td>
@@ -442,36 +436,20 @@
     };
 
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
-    $$('#cat button').forEach((b) => (b.onclick = () => { f.cat = b.dataset.v; kindOptions(); draw(); }));
-    $('#kind').onchange = (e) => { f.kind = e.target.value; draw(); };
+    $$('#cat button').forEach((b) => (b.onclick = () => { f.cat = b.dataset.v; draw(); }));
     $('#status').onchange = (e) => { f.status = e.target.value; draw(); };
     $('#arch').onchange = (e) => { f.archived = e.target.checked; draw(); };
     if ($('#add-item')) $('#add-item').onclick = () => openItemForm(f.cat);
     $('#export').onclick = () => download(`inventory-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
       { label: 'Item code', value: 'sku' }, { label: 'Name', value: 'name' },
-      { label: 'Category', value: (i) => catLabel(i.category) }, { label: 'Kind', value: 'kind' }, { label: 'Model number', value: 'model_number' },
+      { label: 'Category', value: (i) => catLabel(i.category) }, { label: 'Model number', value: 'model_number' },
       { label: 'Unit', value: 'unit' }, { label: 'On hand', value: 'on_hand' }, { label: 'Out at events', value: 'out_at_events' },
       { label: 'Reorder level', value: 'reorder_level' },
       { label: 'Status', value: (i) => i.is_active ? STATUS_LABEL[i.status] : 'Archived' },
       { label: 'Last activity', value: (i) => i.last_movement_at ? fmtDate(i.last_movement_at) : '' },
     ]));
-    kindOptions();
     draw();
     if (params.get('add') && can('add_items')) { history.replaceState(null, '', '#/inventory'); openItemForm(); }
-  }
-
-  function kindField(category, value) {
-    const list = L.KINDS[category] || [];
-    if (!category) return `<label>Kind <span class="req">*</span></label><select class="select" name="kind" disabled><option>Choose a category first</option></select>`;
-    const strict = L.STRICT_KIND_CATEGORIES.includes(category);
-    // Every option is always shown (a type-in box only suggested what matched the current text).
-    // Categories other than Print material also allow a custom kind via "Something else…".
-    const custom = !strict && value && !list.includes(value);
-    const opts = (custom ? [value, ...list] : list).map((k) => `<option ${k === value ? 'selected' : ''}>${esc(k)}</option>`).join('');
-    return `<label>Kind <span class="req">*</span></label><select class="select" name="kind">
-        ${value && (custom || list.includes(value)) ? '' : '<option value="">Choose…</option>'}${opts}
-        ${strict ? '' : `<option value="${L.OTHER_KIND}">Something else…</option>`}</select>
-      ${strict ? '' : `<input class="input" name="kind_other" placeholder="Type the kind" hidden style="margin-top:8px">`}`;
   }
 
   // opts.locked: SKU + name come from the product list and can't be edited here.
@@ -487,12 +465,10 @@
           ${isNew && !opts.locked ? '<span class="hint">A unique code. It can be changed later by people who can edit items.</span>' : ''}
           ${!isNew ? '<span class="hint">Must stay unique. Past entries stay with the item.</span>' : ''}</div>
         <div class="field"><label>Category <span class="req">*</span></label>
-          <select class="select" name="category">${!i.category ? '<option value="">Choose…</option>' : ''}${Object.entries(L.CATEGORIES).map(([k, v]) => opt(k, v, i.category === k)).join('')}</select></div>
+          <select class="select" name="category">${!i.category ? '<option value="">Choose…</option>' : ''}${Object.entries(L.CATEGORIES).map(([k, v]) => opt(k, v, i.category === k)).join('')}</select>
+          <span class="hint" id="cat-hint">${esc(L.CATEGORY_HINTS[i.category] || 'Which group this item belongs to.')}</span></div>
       </div>
-      <div class="field-row">
-        <div class="field" id="kind-field">${kindField(i.category, i.kind)}</div>
-        <div class="field"><label>Item name <span class="req">*</span></label><input class="input" name="name" value="${esc(i.name)}" ${isNew ? lock : ''} placeholder="e.g. MLH logo sticker"></div>
-      </div>
+      <div class="field"><label>Item name <span class="req">*</span></label><input class="input" name="name" value="${esc(i.name)}" ${isNew ? lock : ''} placeholder="e.g. MLH logo sticker"></div>
       <div class="field-row">
         <div class="field"><label>Model / size</label><input class="input" name="model_number" value="${esc(i.model_number)}" placeholder="Optional"></div>
         <div class="field"><label>Unit</label><input class="input" name="unit" list="units" value="${esc(i.unit || 'pcs')}">
@@ -505,21 +481,10 @@
       <div class="field" style="margin-bottom:0"><label>Notes</label><input class="input" name="notes" value="${esc(i.notes)}" placeholder="Optional"></div>`;
   }
 
-  // Swap the Kind field when the category changes.
-  function wireKind(form) {
-    const cat = $('select[name=category]', form);
-    const wireOther = () => {
-      const sel = $('select[name=kind]', form), other = $('input[name=kind_other]', form);
-      if (!sel || !other) return;
-      sel.onchange = () => { other.hidden = sel.value !== L.OTHER_KIND; if (!other.hidden) other.focus(); };
-    };
-    cat.addEventListener('change', () => {
-      const cur = $('[name=kind]', form);
-      const keep = cur && !cur.disabled && cur.value !== L.OTHER_KIND ? cur.value : '';
-      $('#kind-field', form).innerHTML = kindField(cat.value, keep);
-      wireOther();
-    });
-    wireOther();
+  // Show what belongs in the chosen category.
+  function wireCategory(form) {
+    const cat = $('select[name=category]', form), hint = $('#cat-hint', form);
+    if (cat && hint) cat.addEventListener('change', () => { hint.textContent = L.CATEGORY_HINTS[cat.value] || ''; });
   }
 
   // Products from the list that aren't in inventory yet.
@@ -529,7 +494,7 @@
     return products.filter((p) => !have.has(p.sku.toLowerCase()));
   }
 
-  // Add an item to inventory. Starts from the product list; the category (and kind) must be chosen
+  // Add an item to inventory. Starts from the product list; the category must be chosen
   // before anything is saved. Resolves with the created item, or null if cancelled.
   // product: a product from the list to set up directly. opts.noOpening: hide opening stock.
   function openItemForm(category, product, opts = {}) {
@@ -542,20 +507,20 @@
         title: product ? 'Set up product' : 'Add item',
         submitLabel: product && opts.noOpening ? 'Set up & continue' : 'Add item',
         body: (product
-          ? `<p class="setup-note">Choose a <b>category</b> and <b>kind</b> for <b>${esc(product.name)}</b> before adding stock. You only do this once per product.</p>`
+          ? `<p class="setup-note">Choose a <b>category</b> for <b>${esc(product.name)}</b> before adding stock. You only do this once per product.</p>`
           : `<div class="field"><label>Product <span class="req">*</span></label><div id="prod-pick"></div>
                <span class="hint">Search the product list (${fmtN(choices.length)} not yet in inventory). Not there? <button type="button" class="btn link" id="new-prod">Add a new product</button></span></div>`)
           + `<div id="item-rest" ${product ? '' : 'hidden'}>${itemFields({ ...(product ? { sku: product.sku, name: product.name } : {}), category }, true, { locked: fixed, noOpening: opts.noOpening })}</div>`,
         onCancel: () => finish(null),
         onMount: (form) => {
-          wireKind(form);
+          wireCategory(form);
           if (product) { const c = $('select[name=category]', form); if (c) c.focus(); return; }
           const rest = $('#item-rest', form);
           const setLocked = (on) => ['sku', 'name'].forEach((n) => {
             const el = $(`input[name=${n}]`, form);
             el.readOnly = on; el.tabIndex = on ? -1 : 0; el.style.background = on ? 'var(--surface-2)' : '';
           });
-          mountPicker($('#prod-pick', form), () => choices.map((p) => ({ ...p, kind: 'Product list', on_hand: '', unit: '', _product: p })), null, (p) => {
+          mountPicker($('#prod-pick', form), () => choices.map((p) => ({ ...p, on_hand: '', unit: '', _product: p })), null, (p) => {
             if (!p) { rest.hidden = true; return; }
             $('input[name=sku]', form).value = p.sku; $('input[name=name]', form).value = p.name;
             setLocked(true); rest.hidden = false; $('select[name=category]', form).focus();
@@ -751,7 +716,7 @@
     const q = encodeURIComponent(i.id);
     d.innerHTML = `
       <div class="drawer-head">
-        <div><h2 style="font-size:18px">${esc(i.name)}</h2><div style="color:var(--text-3);font-size:13px"><span class="mono">${esc(i.sku)}</span> · ${esc(catLabel(i.category))} · ${esc(i.kind)}${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></div>
+        <div><h2 style="font-size:18px">${esc(i.name)}</h2><div style="color:var(--text-3);font-size:13px"><span class="mono">${esc(i.sku)}</span> · ${esc(catLabel(i.category))}${i.model_number ? ' · ' + esc(i.model_number) : ''}</div></div>
         <button class="icon-btn" data-close aria-label="Close">${ICON.x}</button>
       </div>
       <div class="drawer-body">
@@ -830,7 +795,7 @@
       async () => { await store.removeItemPhoto(i.id); toast('Photo removed'); refresh(); openItem(i.id); });
 
     if ($('#edit', d)) $('#edit', d).onclick = () => openModal({
-      title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes', onMount: wireKind,
+      title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes', onMount: wireCategory,
       onSubmit: async (fd) => {
         const v = Object.fromEntries(fd);
         const newSku = String(v.sku || '').trim();
@@ -867,16 +832,16 @@
   // `getItems` is a function so each line can hide items already chosen on other lines.
   function mountPicker(host, getItems, initial, onChange) {
     let selected = initial;
-    const hay = (i) => [i.name, i.sku, i.kind, i.model_number, catLabel(i.category)].join(' ').toLowerCase();
+    const hay = (i) => [i.name, i.sku, i.model_number, i.category ? catLabel(i.category) : ''].join(' ').toLowerCase();
     function render() {
       if (selected) {
         host.innerHTML = `<div class="picked"><div style="min-width:0"><div class="title">${esc(selected.name)}</div>
-          <div class="sub">${selected._product ? 'From the product list' : `<span class="mono">${esc(selected.sku)}</span> · ${esc(selected.kind)}${selected.model_number ? ' · ' + esc(selected.model_number) : ''}`}</div></div>
+          <div class="sub">${selected._product ? 'From the product list' : `<span class="mono">${esc(selected.sku)}</span> · ${esc(catLabel(selected.category))}${selected.model_number ? ' · ' + esc(selected.model_number) : ''}`}</div></div>
           <button type="button" class="btn sm">Change</button></div>`;
         $('button', host).onclick = () => { selected = null; onChange(null); render(); $('input', host).focus(); };
         return;
       }
-      host.innerHTML = `<div class="picker"><div class="search">${ICON.search}<input class="input" style="width:100%" placeholder="Search item by name, code or kind…" aria-label="Item"></div><ul class="picker-list" hidden></ul></div>`;
+      host.innerHTML = `<div class="picker"><div class="search">${ICON.search}<input class="input" style="width:100%" placeholder="Search item by name or code…" aria-label="Item"></div><ul class="picker-list" hidden></ul></div>`;
       const input = $('input', host), list = $('ul', host);
       let matches = [], hl = 0;
       const show = () => {
@@ -884,7 +849,7 @@
         matches = getItems().filter((i) => terms.every((t) => hay(i).includes(t))).slice(0, 50);
         hl = Math.min(hl, Math.max(matches.length - 1, 0));
         list.innerHTML = matches.length ? matches.map((i, n) => `
-          <li data-n="${n}" class="${n === hl ? 'hl' : ''}"><div><div>${esc(i.name)}</div><div class="sub">${i._product ? (i.name !== i.sku ? `<span class="mono">${esc(i.sku)}</span>` : 'From the product list') : `<span class="mono">${esc(i.sku)}</span> · ${esc(i.kind)}`}</div></div>
+          <li data-n="${n}" class="${n === hl ? 'hl' : ''}"><div><div>${esc(i.name)}</div><div class="sub">${i._product ? (i.name !== i.sku ? `<span class="mono">${esc(i.sku)}</span>` : 'From the product list') : `<span class="mono">${esc(i.sku)}</span> · ${esc(catLabel(i.category))}`}</div></div>
           <div class="stock">${i._product ? '<span class="badge plain" style="font-weight:500">Not set up</span>' : `${fmtN(i.on_hand)} <span class="sub">${esc(i.unit)}</span>`}</div></li>`).join('')
           : '<li class="none">No matching items</li>';
         list.hidden = false;
@@ -1071,11 +1036,11 @@
       const refresh = () => { info.innerHTML = lineInfo(l); updateTotal(); };
       const candidates = () => active.filter((i) => allowed(i) && (i === l.item || !lines.some((o) => o.item === i)))
         .concat(type === 'inward' && !eventReturn()
-          ? notSetUp.map((p) => ({ id: 'product:' + p.id, name: p.name, sku: p.sku, kind: '', on_hand: 0, unit: '', _product: p }))
+          ? notSetUp.map((p) => ({ id: 'product:' + p.id, name: p.name, sku: p.sku, on_hand: 0, unit: '', _product: p }))
           : []);
       mountPicker($('.line-item', row), candidates, l.item, async (i) => {
         if (i && i._product) {
-          // First stock for this product: it must get a category and kind before anything is saved.
+          // First stock for this product: it must get a category before anything is saved.
           l.item = null;
           const created = await openItemForm('', i._product, { noOpening: true });
           if (created) {
@@ -1472,7 +1437,7 @@
     const [stock, products] = await Promise.all([store.listStock(), store.listProducts()]);
     const have = new Set(stock.map((i) => i.sku.toLowerCase()));
     const choices = stock.filter((i) => i.is_active)
-      .concat(products.filter((p) => !have.has(p.sku.toLowerCase())).map((p) => ({ id: 'product:' + p.id, name: p.name, sku: p.sku, kind: '', on_hand: 0, unit: '', _product: p })));
+      .concat(products.filter((p) => !have.has(p.sku.toLowerCase())).map((p) => ({ id: 'product:' + p.id, name: p.name, sku: p.sku, on_hand: 0, unit: '', _product: p })));
     let picked = null;
     openModal({
       title: 'Match SKU', submitLabel: 'Save match',
@@ -1789,9 +1754,9 @@
     const existing = new Set(stock.map((i) => i.sku.toLowerCase()));
     view.innerHTML = pageHead('Import items', 'Set up all your items and their day-0 stock in one go from a spreadsheet') + `
       <div class="steps">
-        <div class="card step"><div class="n">1</div><h3>Download the template</h3><p>A ready-made sheet with the right columns and three example rows.</p>
+        <div class="card step"><div class="n">1</div><h3>Download the template</h3><p>A ready-made sheet with the right columns and an example row for each category.</p>
           <button class="btn sm" id="tpl">${ICON.download}Download template</button></div>
-        <div class="card step"><div class="n">2</div><h3>Fill it in</h3><p>One row per item. Category: Partner prizes, Print material, Consumables or Event supplies. <b>kind</b>: e.g. Stickers, Postcards, Flyers for print. <b>opening_qty</b> is how many you have today. Save as CSV.</p></div>
+        <div class="card step"><div class="n">2</div><h3>Fill it in</h3><p>One row per item. <b>category</b>: Partner prizes, Print material, Partner swag, Other consumables or Event supplies. <b>opening_qty</b> is how many you have today. Save as CSV.</p></div>
         <div class="card step"><div class="n">3</div><h3>Upload and check</h3><p>We check every row before saving. If any row has a problem, nothing is imported until it is fixed.</p></div>
       </div>
       <div class="card card-pad" style="margin-bottom:16px">
@@ -1800,7 +1765,7 @@
           <input type="file" accept=".csv,text/csv" id="file" hidden></label>
         <div style="margin-top:10px;text-align:center"><button class="btn link" id="paste-toggle">or paste the rows instead</button></div>
         <div id="paste" hidden style="margin-top:12px">
-          <textarea class="input" id="paste-text" rows="6" style="width:100%" placeholder="sku,name,category,kind,model_number,unit,reorder_level,opening_qty,notes"></textarea>
+          <textarea class="input" id="paste-text" rows="6" style="width:100%" placeholder="sku,name,category,model_number,unit,reorder_level,opening_qty,notes"></textarea>
           <button class="btn" id="paste-go" style="margin-top:8px">Check rows</button>
         </div>
       </div>
@@ -1842,11 +1807,11 @@
           </div>
           <button class="btn primary" id="do-import" ${bad ? 'disabled' : ''}>Import ${rows.length} items</button></div>
           <div class="table-wrap"><table>
-            <thead><tr><th>#</th><th>Code</th><th>Name</th><th>Category</th><th>Kind</th><th>Model</th><th>Unit</th><th class="num">Reorder</th><th class="num">Opening</th><th>Check</th></tr></thead>
+            <thead><tr><th>#</th><th>Code</th><th>Name</th><th>Category</th><th>Model</th><th>Unit</th><th class="num">Reorder</th><th class="num">Opening</th><th>Check</th></tr></thead>
             <tbody>${results.map((x, n) => `
               <tr class="${x.error ? 'row-err' : ''}"><td>${n + 1}</td>
                 <td class="mono">${esc(x.row.sku)}</td><td>${esc(x.row.name)}</td>
-                <td>${esc(x.d ? catLabel(x.d.category) : x.row.category)}</td><td>${esc(x.d ? x.d.kind : x.row.kind)}</td><td>${esc(x.row.model_number)}</td>
+                <td>${esc(x.d ? catLabel(x.d.category) : x.row.category)}</td><td>${esc(x.row.model_number)}</td>
                 <td>${esc(x.d ? x.d.unit : x.row.unit)}</td><td class="num">${esc(x.row.reorder_level)}</td><td class="num">${esc(x.row.opening_qty)}</td>
                 <td>${x.error ? `<div class="err-text">${esc(x.error)}</div>` : '<span class="badge ok">OK</span>'}</td></tr>`).join('')}
             </tbody></table></div>

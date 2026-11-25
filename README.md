@@ -5,19 +5,20 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Live:** https://apacinventory.vercel.app (Vercel, auto-deploys from `main`) with Supabase for data and logins.
 - **Picking this project up again?** Read [docs/HANDBOOK.md](docs/HANDBOOK.md) (how everything works and why) and [docs/CHANGELOG.md](docs/CHANGELOG.md) (what changed and when).
 
-**Categories and kinds**: every item has a category and a kind. A product from the product list must be given its category and kind (once) before any stock can be added for it:
+**Categories**: every item belongs to one category (there is no second "kind" field). A product from the product list must be given its category (once) before any stock can be added for it:
 
-| Category | Kinds |
+| Category | What goes in it |
 |---|---|
-| Partner prizes | Keyboards, IoT kits, Dev kits, Hardware wallets, … (free text) |
-| Print material | **Stickers, Postcards, Flyers, Business cards, Other print** (must be one of these) |
-| Consumables | Tapes, Cutters, Zipper bags, … (stationery, free text) |
-| Event supplies | Table cloths, Banners, Standees, Hardware lab (things that come back after events) |
+| Partner prizes | Prizes from partners: keyboards, dev kits, hardware wallets, gadgets… |
+| Print material | MLH printed material: stickers, postcards, flyers, business cards… |
+| Partner swag | Partner swag and partner stickers: t-shirts, hoodies, bottles, bags… |
+| Other consumables | Everything else that gets used up: tape, cutters, zipper bags, scrunchies… |
+| Event supplies | Things that come back after events: table cloths, banners, standees, hardware lab |
 
 **Screens**
 - **Dashboard**: totals, low/out-of-stock alerts, today's orders packed / shipped / inward / scrapped, **pending orders** (imported but not fully packed, with a *Pack all* button), event supplies currently out at events
 - **Products**: shows products that are set up in inventory. Admins can also switch to **Dormant** (in the product list but never set up). The full list (SKU + name, from the global All_Products list) is what people pick from when adding items or recording inward. Anyone can add a product; **only admins can remove products or upload a new list** (new SKUs are added, nothing is deleted).
-- **Inventory**: every item with stock on hand, filter by category, kind and status, export to CSV
+- **Inventory**: every item with stock on hand, filter by category and status, export to CSV
 - **Orders**: orders imported from a **ShipStation** CSV export (India only by default). Each order shows its **ship-to name, address and phone** (with a *Copy address* button for the label) and what was asked for vs. what was packed. Tick several orders to **pack** or **delete** them together. Ship-to details are only visible to people who can pack.
 - **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it. Choose an imported order to fill in what's left to pack and link the stock to that order. Packing several orders shows arrows between them and one combined **pick list**.
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
@@ -74,7 +75,7 @@ Rules that are always enforced, by the database itself, not just the screen:
 | Scrap | ✓ | ✓ | – | – |
 | Physical count adjustment | ✓ | ✓ | – | – |
 | Add items, import items | ✓ | ✓ | – | – |
-| Edit item details (code, name, category, kind…) and photos | ✓ | ✓ | – | – |
+| Edit item details (code, name, category…) and photos | ✓ | ✓ | – | – |
 | Archive / restore items | ✓ | ✓ | – | – |
 | Remove products / upload product list, delete orders | ✓ | – | – | – |
 | Reverse entries | ✓ | – | – | – |
@@ -172,8 +173,7 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 2. Open it in Excel or Google Sheets and fill one row per item:
    - `sku`: short unique code, e.g. `KB-K120`
    - `name`: e.g. `Mechanical keyboard`
-   - `category`: `Partner prizes`, `Print material`, `Consumables` or `Event supplies`
-   - `kind`: e.g. `Stickers` / `Postcards` / `Flyers` for print, `Keyboards`, `Tapes`, `Banners`…
+   - `category`: `Partner prizes`, `Print material`, `Partner swag`, `Other consumables` or `Event supplies`
    - `model_number`, `unit` (pcs, box, roll…), `reorder_level`, `notes`: optional
    - `opening_qty`: how many you have today
 3. Save as **CSV** (Excel: *File → Save As → CSV UTF-8*; Google Sheets: *File → Download → CSV*).
@@ -186,9 +186,9 @@ Go to **app.netlify.com/drop** and drag the whole project folder onto the page. 
 | What | Where |
 |---|---|
 | Company name, database keys | `js/config.js` |
-| Kinds, inward sources, scrap reasons, units | `js/logic.js` (top of file: `KINDS`, `INWARD_SOURCES`, `SCRAP_REASONS`, `UNITS`). Print kinds and inward sources are also checked in the database (`supabase/schema.sql`), so change them in both places. |
+| Inward sources, scrap reasons, units | `js/logic.js` (top of file: `INWARD_SOURCES`, `SCRAP_REASONS`, `UNITS`). Inward sources are also checked in the database (`supabase/schema.sql`), so change them in both places. |
 | Colours | `css/styles.css` (top of file: `--accent`, etc.) |
-| Add another category | `js/logic.js` (`CATEGORIES`, `KINDS`) **and** the `items_category_check` constraint and `create_item` function in the database. Ask for help with this one. |
+| Add another category | `js/logic.js` (`CATEGORIES`, `CATEGORY_HINTS`) **and** the `items_category_check` constraint plus `create_item` / `update_item` in the database (see migration `010_one_category_field` for an example), and an icon (`cat_<key>` in `js/app.js`). Ask for help with this one. |
 
 **Backups:** use **Export** on the Inventory and History pages any time to download CSVs. Supabase also keeps its own backups.
 

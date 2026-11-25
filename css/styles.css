@@ -94,7 +94,7 @@ a.brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card-head a { font-size: 13px; }
 .grid { display: grid; gap: 16px; }
 .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 16px; }
-.cats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 16px; }
+.cats { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 16px; }
 .two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .kpi { padding: 18px 20px; }
 .kpi-label { color: var(--text-3); font-size: 13px; font-weight: 500; }
@@ -395,6 +395,8 @@ html:not([data-theme="dark"]) .cats .card:nth-child(3) .cat-icon { background: #
 html:not([data-theme="dark"]) .cats .card:nth-child(3) .cat-icon svg { color: #c98a00; }
 html:not([data-theme="dark"]) .cats .card:nth-child(4) .cat-icon { background: #eef0f4; }
 html:not([data-theme="dark"]) .cats .card:nth-child(4) .cat-icon svg { color: var(--text); }
+html:not([data-theme="dark"]) .cats .card:nth-child(5) .cat-icon { background: #e6f5ec; }
+html:not([data-theme="dark"]) .cats .card:nth-child(5) .cat-icon svg { color: #1a8f55; }
 html:not([data-theme="dark"]) th { background: #f0f3fa; color: var(--text-2); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
 html:not([data-theme="dark"]) .card-head h2 { font-weight: 750; }
 @media (max-width: 860px) { html:not([data-theme="dark"]) .main::before { display: none; } }
@@ -473,6 +475,7 @@ html[data-theme="dark"] img.thumb, html[data-theme="dark"] .photo-box img { back
 @media (max-width: 640px) { .theme-opts { grid-template-columns: 1fr; } .tprev { height: 56px; } }
 
 /* ---------- Responsive ---------- */
+@media (max-width: 1320px) { .cats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1100px) {
   .kpis, .cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .entry-layout, .two { grid-template-columns: 1fr; }

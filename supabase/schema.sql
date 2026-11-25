@@ -6,7 +6,7 @@
 --  files in supabase/migrations/ instead.)
 --
 --  Design:
---   * items      = what you stock (code, name, category, kind, reorder level)
+--   * items      = what you stock (code, name, category, reorder level)
 --   * movements  = the ledger. Every stock change is one row. Rows can never
 --                  be edited or deleted; mistakes are fixed with a reversal.
 --   * user_access = who can sign in and what they may do (role + permissions).
@@ -30,7 +30,7 @@ create table public.items (
   sku           text not null check (btrim(sku) <> ''),
   name          text not null check (btrim(name) <> ''),
   category      text not null,
-  kind          text not null check (btrim(kind) <> ''),
+  kind          text,          -- no longer used (dropped 2026-11-25); old values kept
   model_number  text,
   unit          text not null default 'pcs' check (btrim(unit) <> ''),
   reorder_level integer not null default 0 check (reorder_level >= 0),
@@ -39,8 +39,9 @@ create table public.items (
   is_active     boolean not null default true,
   created_at    timestamptz not null default now(),
   created_by    uuid default auth.uid(),
-  constraint items_category_check check (category in ('prizes', 'print', 'consumables', 'event_supplies')),
-  constraint items_print_kind_check check (category <> 'print' or kind in ('Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print'))
+  -- prizes = Partner prizes, print = Print material, swag = Partner swag,
+  -- consumables = Other consumables, event_supplies = Event supplies (returnable)
+  constraint items_category_check check (category in ('prizes', 'print', 'swag', 'consumables', 'event_supplies'))
 );
 create unique index items_sku_unique on public.items (lower(sku));
 
@@ -146,7 +147,7 @@ create table public.user_access (
 
 -- Product list (catalogue): the master list of SKUs people pick from when adding
 -- an item. A product only appears in inventory once someone sets it up with a
--- category and kind. People with "add products" can add; only admins can remove them.
+-- category. People with "add products" can add; only admins can remove them.
 create table public.products (
   id               uuid primary key default gen_random_uuid(),
   sku              text not null check (btrim(sku) <> ''),
@@ -559,7 +560,7 @@ create function public.create_item(
   p_sku           text,
   p_name          text,
   p_category      text,
-  p_kind          text,
+  p_kind          text default null,   -- no longer used; ignored
   p_model_number  text default null,
   p_unit          text default 'pcs',
   p_reorder_level integer default 0,
@@ -581,12 +582,8 @@ begin
 
   if nullif(btrim(p_sku), '') is null then raise exception 'Item code (SKU) is required.'; end if;
   if nullif(btrim(p_name), '') is null then raise exception 'Item name is required.'; end if;
-  if p_category is null or p_category not in ('prizes', 'print', 'consumables', 'event_supplies') then
-    raise exception 'Category must be one of: Partner prizes, Print material, Consumables, Event supplies.';
-  end if;
-  if nullif(btrim(p_kind), '') is null then raise exception 'Kind is required.'; end if;
-  if p_category = 'print' and btrim(p_kind) not in ('Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print') then
-    raise exception 'Kind for Print material must be one of: Stickers, Postcards, Flyers, Business cards, Other print.';
+  if p_category is null or p_category not in ('prizes', 'print', 'swag', 'consumables', 'event_supplies') then
+    raise exception 'Category must be one of: Partner prizes, Print material, Partner swag, Other consumables, Event supplies.';
   end if;
   if coalesce(p_reorder_level, 0) < 0 then raise exception 'Reorder level cannot be negative.'; end if;
   if coalesce(p_opening_qty, 0) < 0 then raise exception 'Opening quantity cannot be negative.'; end if;
@@ -594,8 +591,8 @@ begin
     raise exception 'An item with code "%" already exists.', btrim(p_sku);
   end if;
 
-  insert into public.items (sku, name, category, kind, model_number, unit, reorder_level, notes)
-  values (btrim(p_sku), btrim(p_name), p_category, btrim(p_kind), nullif(btrim(p_model_number), ''),
+  insert into public.items (sku, name, category, model_number, unit, reorder_level, notes)
+  values (btrim(p_sku), btrim(p_name), p_category, nullif(btrim(p_model_number), ''),
           coalesce(nullif(btrim(p_unit), ''), 'pcs'), coalesce(p_reorder_level, 0), nullif(btrim(p_notes), ''))
   returning * into v_item;
 
@@ -629,7 +626,7 @@ begin
         v_row ->> 'sku',
         v_row ->> 'name',
         v_row ->> 'category',
-        v_row ->> 'kind',
+        null,
         v_row ->> 'model_number',
         v_row ->> 'unit',
         coalesce(nullif(v_row ->> 'reorder_level', '')::int, 0),
@@ -652,7 +649,7 @@ create function public.update_item(
   p_sku           text,
   p_name          text,
   p_category      text,
-  p_kind          text,
+  p_kind          text default null,   -- no longer used; ignored
   p_model_number  text default null,
   p_unit          text default 'pcs',
   p_reorder_level integer default 0,
@@ -671,12 +668,8 @@ begin
 
   if v_sku = '' then raise exception 'Item code (SKU) is required.'; end if;
   if nullif(btrim(p_name), '') is null then raise exception 'Item name is required.'; end if;
-  if p_category is null or p_category not in ('prizes', 'print', 'consumables', 'event_supplies') then
-    raise exception 'Category must be one of: Partner prizes, Print material, Consumables, Event supplies.';
-  end if;
-  if nullif(btrim(p_kind), '') is null then raise exception 'Kind is required.'; end if;
-  if p_category = 'print' and btrim(p_kind) not in ('Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print') then
-    raise exception 'Kind for Print material must be one of: Stickers, Postcards, Flyers, Business cards, Other print.';
+  if p_category is null or p_category not in ('prizes', 'print', 'swag', 'consumables', 'event_supplies') then
+    raise exception 'Category must be one of: Partner prizes, Print material, Partner swag, Other consumables, Event supplies.';
   end if;
   if coalesce(p_reorder_level, 0) < 0 then raise exception 'Reorder level cannot be negative.'; end if;
   if exists (select 1 from public.items where lower(sku) = lower(v_sku) and id <> p_id) then
@@ -684,7 +677,7 @@ begin
   end if;
 
   update public.items set
-    sku = v_sku, name = btrim(p_name), category = p_category, kind = btrim(p_kind),
+    sku = v_sku, name = btrim(p_name), category = p_category,
     model_number = nullif(btrim(p_model_number), ''), unit = coalesce(nullif(btrim(p_unit), ''), 'pcs'),
     reorder_level = coalesce(p_reorder_level, 0), notes = nullif(btrim(p_notes), '')
   where id = p_id

@@ -299,14 +299,14 @@
       const d = L.normalizeItem(input);
       const opening = L.normalizeOpening(input.opening_qty);
       return check(await this.sb.rpc('create_item', {
-        p_sku: d.sku, p_name: d.name, p_category: d.category, p_kind: d.kind, p_model_number: d.model_number,
+        p_sku: d.sku, p_name: d.name, p_category: d.category, p_kind: null, p_model_number: d.model_number,
         p_unit: d.unit, p_reorder_level: d.reorder_level, p_notes: d.notes, p_opening_qty: opening,
       }));
     }
     async updateItem(id, patch) {
       const d = L.normalizeItem(patch);
       return check(await this.sb.rpc('update_item', {
-        p_id: id, p_sku: d.sku, p_name: d.name, p_category: d.category, p_kind: d.kind, p_model_number: d.model_number,
+        p_id: id, p_sku: d.sku, p_name: d.name, p_category: d.category, p_kind: null, p_model_number: d.model_number,
         p_unit: d.unit, p_reorder_level: d.reorder_level, p_notes: d.notes,
       }));
     }

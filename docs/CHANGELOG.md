@@ -2,6 +2,15 @@
 
 Newest first. Database changes list the migration that applies them to the live project.
 
+## 2026-11-25 (later)
+- **One field instead of two: Category.** Kind was removed from the app (forms, Inventory filter, import,
+  export, lists) because nothing depended on it and it caused confusion. Migration `010_one_category_field`.
+  Old kind values stay in the database, unused.
+- **Five categories:** Partner prizes, Print material, **Partner swag** (new, incl. partner stickers),
+  **Other consumables** (renamed from Consumables), Event supplies. The item form explains what goes in each.
+- Dashboard has a fifth category card (wraps to 3 per row on medium screens). Import template has one example
+  row per category.
+
 ## 2026-11-25
 - **Item code (SKU) can now be edited** (migration `009_item_permissions`). It must stay unique and the app
   asks for confirmation. Past entries stay with the item; the product list and order SKU matches follow the new

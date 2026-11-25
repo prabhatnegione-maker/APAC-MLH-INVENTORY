@@ -26,9 +26,10 @@ select sku from create_item('PZ-KB','Keyboard','prizes','Keyboards','K120','pcs'
 select sku from create_item('PR-STK','Logo sticker','print','Stickers',null,'pcs',100,null,1000);
 select sku from create_item('EV-BAN','Banner','event_supplies','Banners',null,'pcs',1,null,4);
 select create_item('pz-kb','Dup','prizes','Keyboards');             -- expect error: exists
-select create_item('PR-X','Poster','print','Posters');              -- expect error: print kind
+select sku, category from create_item('SW-TEE','Partner t-shirt','swag');   -- Partner swag category; no kind needed
 select create_item('Z','Bad','devices','x');                        -- expect error: category
-select create_item('Z2','No kind','consumables','');                -- expect error: kind required
+select create_item('Z2','x','posters');                            -- expect error: category
+select kind is null as kind_unused from create_item('Z3','Scrunchie','consumables','ignored');  -- kind ignored
 \set kb '(select id from items where sku=''PZ-KB'')'
 \set stk '(select id from items where sku=''PR-STK'')'
 \set ban '(select id from items where sku=''EV-BAN'')'
@@ -74,10 +75,10 @@ delete from movements;                                               -- expect e
 insert into movements(item_id,type,qty_change,balance_after) values (:kb,'inward',5,5);  -- expect error
 insert into admins(user_id) values ('22222222-2222-2222-2222-222222222222');            -- expect error
 update items set sku='NEW' where sku='PZ-KB';                        -- expect error: items change only through update_item
-select update_item((select id from items where sku='PR-STK'),'PR-STK','Logo sticker','print','Posters');  -- expect error: print kind
+select update_item((select id from items where sku='PR-STK'),'PR-STK','Logo sticker','stickers');  -- expect error: category
 select sku, kind, reorder_level from update_item((select id from items where sku='PZ-KB'),'PZ-KB','Keyboard','prizes','Mechanical keyboards','K120','pcs',30,null);
 -- import
-select import_items('[{"sku":"A","name":"Tape","category":"consumables","kind":"Tapes","opening_qty":"5"},{"sku":"B","name":"Flyer","category":"print","kind":"Posters"}]');  -- expect error: row 2
+select import_items('[{"sku":"A","name":"Tape","category":"consumables","kind":"Tapes","opening_qty":"5"},{"sku":"B","name":"Flyer","category":"posters"}]');  -- expect error: row 2
 select import_items('[{"sku":"A","name":"Tape","category":"consumables","kind":"Tapes","opening_qty":"5","unit":"roll"},{"sku":"B","name":"Flyer","category":"print","kind":"Flyers","reorder_level":"2"}]');
 reset role;
 select sku, category, kind, on_hand, out_at_events, status from stock_levels order by sku;

@@ -7,18 +7,20 @@ const admin = { ...ctx, user: 'admin', isAdmin: true };
 const s = L.emptyState();
 const throws = (fn, re) => assert.throws(fn, (e) => { assert.match(e.message, re); return true; });
 
-// items, categories, kinds
-const kb = L.createItem(s, { sku: 'PZ-KB', name: 'Keyboard', category: 'Partner prizes', kind: 'keyboard', reorder_level: '5', opening_qty: '20' }, ctx).item;
-assert.strictEqual(kb.category, 'prizes'); assert.strictEqual(kb.kind, 'Keyboards');
-const stk = L.createItem(s, { sku: 'PR-STK', name: 'Sticker', category: 'print material', kind: 'sticker', opening_qty: '1000', reorder_level: 100 }, ctx).item;
-assert.strictEqual(stk.kind, 'Stickers');
-const ban = L.createItem(s, { sku: 'EV-BAN', name: 'Banner', category: 'Event supplies', kind: 'Banners', opening_qty: 4, reorder_level: 1 }, ctx).item;
+// items and categories (one field; "kind" was dropped)
+const kb = L.createItem(s, { sku: 'PZ-KB', name: 'Keyboard', category: 'Partner prizes', reorder_level: '5', opening_qty: '20' }, ctx).item;
+assert.strictEqual(kb.category, 'prizes'); assert.ok(!('kind' in kb));
+const stk = L.createItem(s, { sku: 'PR-STK', name: 'Sticker', category: 'print material', opening_qty: '1000', reorder_level: 100 }, ctx).item;
+const ban = L.createItem(s, { sku: 'EV-BAN', name: 'Banner', category: 'Event supplies', opening_qty: 4, reorder_level: 1 }, ctx).item;
+assert.deepStrictEqual(Object.values(L.CATEGORIES), ['Partner prizes', 'Print material', 'Partner swag', 'Other consumables', 'Event supplies']);
+assert.strictEqual(L.normalizeCategory('Partner swag'), 'swag');
+assert.strictEqual(L.normalizeCategory('partner stickers'), 'swag');
+assert.strictEqual(L.normalizeCategory('Other consumables'), 'consumables');
+assert.strictEqual(L.normalizeCategory('consumables'), 'consumables');
 assert.strictEqual(L.normalizeCategory('devices'), 'prizes');
-assert.strictEqual(L.normalizeItem({ sku: 'x', name: 'x', category: 'consumables', kind: 'Pens' }).kind, 'Pens');
-throws(() => L.createItem(s, { sku: 'pz-kb', name: 'x', category: 'prizes', kind: 'x' }, ctx), /already exists/);
-throws(() => L.createItem(s, { sku: 'Z', name: 'x', category: 'print', kind: 'Posters' }, ctx), /Stickers, Postcards, Flyers/);
-throws(() => L.createItem(s, { sku: 'Z', name: 'x', category: 'consumables' }, ctx), /Kind is required/);
-throws(() => L.createItem(s, { sku: 'Z', name: 'x', category: 'furniture', kind: 'x' }, ctx), /Category must be/);
+throws(() => L.createItem(s, { sku: 'pz-kb', name: 'x', category: 'prizes' }, ctx), /already exists/);
+throws(() => L.createItem(s, { sku: 'Z', name: 'x', category: '' }, ctx), /choose a category/);
+throws(() => L.createItem(s, { sku: 'Z', name: 'x', category: 'furniture' }, ctx), /Category must be/);
 
 // packing & shipping
 const shipped = L.recordBatch(s, { type: 'ship', reference: 'ORD-1', party: 'Hack Delhi', lines: [{ item_id: kb.id, quantity: 2 }, { item_id: stk.id, quantity: 300 }, { item_id: ban.id, quantity: 3 }] }, ctx);
@@ -63,12 +65,12 @@ for (const m of s.movements) { run[m.item_id] = (run[m.item_id] || 0) + m.qty_ch
 
 // import (all or nothing)
 const snap = JSON.stringify(s);
-throws(() => L.importItems(s, [{ sku: 'A', name: 'A', category: 'consumables', kind: 'Tapes', opening_qty: '5' }, { sku: 'B', name: 'B', category: 'print', kind: 'Posters' }], ctx), /Row 2: Kind for Print material/);
+throws(() => L.importItems(s, [{ sku: 'A', name: 'A', category: 'consumables', opening_qty: '5' }, { sku: 'B', name: 'B', category: 'posters' }], ctx), /Row 2: Category must be/);
 assert.strictEqual(JSON.stringify(s), snap);
-const { rows, unknownHeaders } = L.rowsFromCSV('Item Code,Item Name,Category,Sub Category,Qty,Colour\r\n"X-1","Box, small",Consumables,Zipper bags,"10",red\n\n');
-assert.deepStrictEqual(rows, [{ sku: 'X-1', name: 'Box, small', category: 'Consumables', kind: 'Zipper bags', opening_qty: '10' }]);
+const { rows, unknownHeaders } = L.rowsFromCSV('Item Code,Item Name,Category,Qty,Colour\r\n"X-1","Box, small",Consumables,"10",red\n\n');
+assert.deepStrictEqual(rows, [{ sku: 'X-1', name: 'Box, small', category: 'Consumables', opening_qty: '10' }]);
 assert.deepStrictEqual(unknownHeaders, ['Colour']);
-assert.strictEqual(L.rowsFromCSV(L.CSV_TEMPLATE).rows.length, 4);
+assert.strictEqual(L.rowsFromCSV(L.CSV_TEMPLATE).rows.length, 5);
 assert.ok(L.toCSV([{ a: '=SUM(A1)' }], [{ label: 'a', value: 'a' }]).includes("'=SUM"));
 
 
@@ -83,10 +85,9 @@ throws(() => L.importProducts(ps, [{ sku: 'X' }], ctx), /Only an admin/);
 assert.strictEqual(L.importProducts(ps, [{ sku: 'X1', name: 'X one' }, { sku: ' x1 ' }, { sku: 'cloudflare sticker' }, { sku: '' }, { sku: 'X2' }], admin), 2);
 L.removeProduct(ps, ps.products.find((p) => p.sku === 'X2').id, admin);
 throws(() => L.removeProduct(ps, 'nope', admin), /not found/);
-L.createItem(ps, { sku: 'PR-BC', name: 'Business card', category: 'print', kind: 'business card' }, ctx);
+L.createItem(ps, { sku: 'PR-BC', name: 'Business card', category: 'print' }, ctx);
 assert.ok(L.findProduct(ps, 'pr-bc'), 'new items are added to the product list');
-assert.strictEqual(ps.items[0].kind, 'Business cards');
-L.createItem(ps, { sku: 'Cloudflare Sticker', name: 'Cloudflare Sticker', category: 'print', kind: 'Stickers' }, ctx);
+L.createItem(ps, { sku: 'Cloudflare Sticker', name: 'Cloudflare Sticker', category: 'print' }, ctx);
 assert.strictEqual(ps.products.filter((p) => p.sku.toLowerCase() === 'cloudflare sticker').length, 1, 'no duplicate product');
 const r2 = L.rowsFromCSV('Product Name,Product SKU,Size\nA name,A-SKU,small\n');
 assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
@@ -94,8 +95,8 @@ assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
 // orders: same rules as the database tests
 {
   const o = L.emptyState();
-  const okb = L.createItem(o, { sku: 'PZ-KB', name: 'Keyboard', category: 'prizes', kind: 'Keyboards', opening_qty: 20 }, ctx).item;
-  const ostk = L.createItem(o, { sku: 'PR-STK', name: 'Sticker', category: 'print', kind: 'Stickers', opening_qty: 500 }, ctx).item;
+  const okb = L.createItem(o, { sku: 'PZ-KB', name: 'Keyboard', category: 'prizes', opening_qty: 20 }, ctx).item;
+  const ostk = L.createItem(o, { sku: 'PR-STK', name: 'Sticker', category: 'print', opening_qty: 500 }, ctx).item;
   L.addProduct(o, { sku: 'Winner Pin' }, ctx, 'csv');
   const r1 = L.importOrders(o, [
     { order_number: 'SS-1001', order_date: '2026-11-18', event: 'HackIndia', country: 'IN', sku: 'pz-kb', name: 'Keyboard', quantity: '2' },
@@ -173,17 +174,17 @@ assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
 // editing items: every detail incl. the code; history, product list and order matches follow
 {
   const e = L.emptyState();
-  const it = L.createItem(e, { sku: 'PZ-KB', name: 'Keyboard', category: 'prizes', kind: 'Keyboards', opening_qty: 5 }, ctx).item;
-  L.createItem(e, { sku: 'PR-STK', name: 'Sticker', category: 'print', kind: 'Stickers' }, ctx);
+  const it = L.createItem(e, { sku: 'PZ-KB', name: 'Keyboard', category: 'prizes', opening_qty: 5 }, ctx).item;
+  L.createItem(e, { sku: 'PR-STK', name: 'Sticker', category: 'print' }, ctx);
   L.importOrders(e, [{ order_number: 'SS-1', sku: 'pz-kb', quantity: 1 }], ctx);
-  L.updateItem(e, it.id, { sku: ' PZ-KB-120 ', name: 'Keyboard K120', category: 'consumables', kind: L.OTHER_KIND, kind_other: 'Gadgets', reorder_level: 2 }, ctx);
-  assert.deepStrictEqual([it.sku, it.name, it.category, it.kind, it.reorder_level], ['PZ-KB-120', 'Keyboard K120', 'consumables', 'Gadgets', 2]);
+  L.updateItem(e, it.id, { sku: ' PZ-KB-120 ', name: 'Keyboard K120', category: 'Partner swag', reorder_level: 2 }, ctx);
+  assert.deepStrictEqual([it.sku, it.name, it.category, it.reorder_level], ['PZ-KB-120', 'Keyboard K120', 'swag', 2]);
   assert.strictEqual(L.stockLevels(e).find((x) => x.id === it.id).on_hand, 5);                      // history kept
   assert.deepStrictEqual(e.products.map((p) => p.sku).sort(), ['PR-STK', 'PZ-KB-120']);              // product renamed
   assert.deepStrictEqual(e.sku_matches.map((m) => [m.external_sku, m.our_sku]), [['PZ-KB', 'PZ-KB-120']]);  // order code kept matching
   throws(() => L.updateItem(e, it.id, { sku: 'pr-stk' }, ctx), /Another item already uses the code "pr-stk"/);
   throws(() => L.updateItem(e, it.id, { sku: '' }, ctx), /SKU\) is required/);
-  throws(() => L.updateItem(e, it.id, { category: 'print', kind: 'Posters' }, ctx), /Stickers, Postcards/);
+  throws(() => L.updateItem(e, it.id, { category: 'furniture' }, ctx), /Category must be/);
   L.setItemActive(e, it.id, false); assert.strictEqual(it.is_active, false);
   L.setItemActive(e, it.id, true); assert.strictEqual(it.is_active, true);
 }

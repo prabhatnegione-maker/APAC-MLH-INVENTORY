@@ -20,20 +20,23 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // One field groups items: the category. (Until 2026-11-25 items also had a "kind"; it was dropped
+  // because nothing depended on it. Old values are kept in the database but not used.)
   const CATEGORIES = {
     prizes: 'Partner prizes',
     print: 'Print material',
-    consumables: 'Consumables',
+    swag: 'Partner swag',
+    consumables: 'Other consumables',
     event_supplies: 'Event supplies',
   };
-  // Suggested kinds per category. Print material must use one of its kinds exactly.
-  const KINDS = {
-    prizes: ['Keyboards', 'IoT kits', 'Dev kits', 'Hardware wallets', 'Other prizes'],
-    print: ['Stickers', 'Postcards', 'Flyers', 'Business cards', 'Other print'],
-    consumables: ['Tapes', 'Cutters', 'Zipper bags', 'Other stationery'],
-    event_supplies: ['Table cloths', 'Banners', 'Standees', 'Hardware lab'],
+  // What goes where (shown as help in the item form).
+  const CATEGORY_HINTS = {
+    prizes: 'Prizes from partners: keyboards, dev kits, hardware wallets, gadgets…',
+    print: 'MLH printed material: stickers, postcards, flyers, business cards…',
+    swag: 'Partner swag and partner stickers: t-shirts, hoodies, bottles, bags…',
+    consumables: 'Everything else that gets used up: tape, cutters, zipper bags, scrunchies…',
+    event_supplies: 'Comes back after events: table cloths, banners, standees, hardware lab…',
   };
-  const STRICT_KIND_CATEGORIES = ['print'];
   const RETURNABLE_CATEGORY = 'event_supplies';
 
   const TYPES = {
@@ -59,7 +62,7 @@
     ['scrap', 'Scrap'],
     ['adjust', 'Physical count adjustment'],
     ['add_items', 'Add items, import items'],
-    ['edit_items', 'Edit item details (code, name, category, kind…) and photos'],
+    ['edit_items', 'Edit item details (code, name, category…) and photos'],
     ['archive_items', 'Archive / restore items'],
     ['manage_products', 'Remove products / upload product list'],
     ['reverse', 'Reverse entries'],
@@ -107,41 +110,26 @@
     const alias = {
       devices: 'prizes', device: 'prizes', prize: 'prizes', partner_prize: 'prizes',
       print_material: 'print', print_materials: 'print', printing: 'print',
-      consumable: 'consumables', stationery: 'consumables', stationary: 'consumables',
+      partner_swag: 'swag', merch: 'swag', merchandise: 'swag', partner_sticker: 'swag', partner_stickers: 'swag',
+      consumable: 'consumables', other_consumable: 'consumables', stationery: 'consumables', stationary: 'consumables',
       event_supply: 'event_supplies', event: 'event_supplies', events: 'event_supplies', returnables: 'event_supplies',
     }[v];
     if (alias) return alias;
     return fail(`Category must be one of: ${Object.values(CATEGORIES).join(', ')}.`);
   }
 
-  function normalizeKind(category, value) {
-    const v = clean(value);
-    const list = KINDS[category] || [];
-    if (!v) fail(`Kind is required (e.g. ${list.slice(0, 3).join(', ')}).`);
-    const vl = v.toLowerCase();
-    const match = list.find((k) => k.toLowerCase() === vl || k.toLowerCase() === vl + 's' || k.toLowerCase().replace(/s$/, '') === vl);
-    if (match) return match;
-    if (STRICT_KIND_CATEGORIES.includes(category)) fail(`Kind for ${CATEGORIES[category]} must be one of: ${list.join(', ')}.`);
-    return v;
-  }
-
-  // The Kind dropdown has "Something else…" (value OTHER_KIND) with a text box named kind_other.
-  const OTHER_KIND = '__other';
   function normalizeItem(input) {
-    if (input.kind === OTHER_KIND) input = { ...input, kind: input.kind_other };
     const sku = clean(input.sku);
     const name = clean(input.name);
     if (!sku) fail('Item code (SKU) is required.');
     if (!name) fail('Item name is required.');
     const category = normalizeCategory(input.category);
-    const kind = normalizeKind(category, input.kind);
     const reorder = clean(input.reorder_level) === '' ? 0 : wholeNumber(input.reorder_level, 'Reorder level');
     if (reorder < 0) fail('Reorder level cannot be negative.');
     return {
       sku,
       name,
       category,
-      kind,
       model_number: orNull(input.model_number),
       unit: clean(input.unit) || 'pcs',
       reorder_level: reorder,
@@ -423,7 +411,7 @@
     return { item, movement };
   }
 
-  const EDITABLE = ['sku', 'name', 'category', 'kind', 'kind_other', 'model_number', 'unit', 'reorder_level', 'notes'];
+  const EDITABLE = ['sku', 'name', 'category', 'model_number', 'unit', 'reorder_level', 'notes'];
 
   // Mirrors update_item in the database: every detail can change, including the code (SKU).
   // History stays with the item; the product list and order SKU matches follow a new code.
@@ -500,7 +488,6 @@
     sku: ['sku', 'item_code', 'code', 'itemcode', 'product_sku'],
     name: ['name', 'item_name', 'item', 'product', 'product_name'],
     category: ['category', 'group'],
-    kind: ['kind', 'sub_category', 'subcategory', 'sub-category', 'type', 'sub_type'],
     model_number: ['model_number', 'model', 'model_no', 'modelno', 'model_#'],
     unit: ['unit', 'uom', 'units'],
     reorder_level: ['reorder_level', 'reorder', 'min_stock', 'minimum', 'reorder_at'],
@@ -535,11 +522,12 @@
   }
 
   const CSV_TEMPLATE = toCSV([
-    { sku: 'PZ-KB-K120', name: 'Mechanical keyboard', category: 'Partner prizes', kind: 'Keyboards', model_number: 'K120-US', unit: 'pcs', reorder_level: 10, opening_qty: 40, notes: '' },
-    { sku: 'PR-STK-LOGO', name: 'MLH logo sticker', category: 'Print material', kind: 'Stickers', model_number: '', unit: 'pcs', reorder_level: 500, opening_qty: 5000, notes: '' },
-    { sku: 'CS-TAPE-48', name: 'Packing tape 48mm', category: 'Consumables', kind: 'Tapes', model_number: '', unit: 'roll', reorder_level: 12, opening_qty: 60, notes: '' },
-    { sku: 'EV-STANDEE-01', name: 'MLH roll-up standee', category: 'Event supplies', kind: 'Standees', model_number: '', unit: 'pcs', reorder_level: 2, opening_qty: 8, notes: '' },
-  ], ['sku', 'name', 'category', 'kind', 'model_number', 'unit', 'reorder_level', 'opening_qty', 'notes'].map((k) => ({ label: k, value: k })));
+    { sku: 'PZ-KB-K120', name: 'Mechanical keyboard', category: 'Partner prizes', model_number: 'K120-US', unit: 'pcs', reorder_level: 10, opening_qty: 40, notes: '' },
+    { sku: 'PR-STK-LOGO', name: 'MLH logo sticker', category: 'Print material', model_number: '', unit: 'pcs', reorder_level: 500, opening_qty: 5000, notes: '' },
+    { sku: 'SW-TEE-M', name: 'Partner t-shirt (M)', category: 'Partner swag', model_number: '', unit: 'pcs', reorder_level: 20, opening_qty: 100, notes: '' },
+    { sku: 'CS-TAPE-48', name: 'Packing tape 48mm', category: 'Other consumables', model_number: '', unit: 'roll', reorder_level: 12, opening_qty: 60, notes: '' },
+    { sku: 'EV-STANDEE-01', name: 'MLH roll-up standee', category: 'Event supplies', model_number: '', unit: 'pcs', reorder_level: 2, opening_qty: 8, notes: '' },
+  ], ['sku', 'name', 'category', 'model_number', 'unit', 'reorder_level', 'opening_qty', 'notes'].map((k) => ({ label: k, value: k })));
 
   // ---------- orders (imported from ShipStation) ----------
   // Same rules as the database functions import_orders / match_sku / set_order_status / delete_order.
@@ -798,24 +786,26 @@
     let t = Date.now() - 6 * 86400000;
     const ctx = { ...defaultCtx(user, true), now: () => new Date((t += 3 * 3600000)).toISOString() };
     const items = [
-      ['PZ-KB-K120', 'Mechanical keyboard', 'prizes', 'Keyboards', 'K120-US', 'pcs', 10, 42],
-      ['PZ-IOT-KIT', 'IoT starter kit', 'prizes', 'IoT kits', 'IOT-SK-2', 'set', 5, 24],
-      ['PZ-ESP32', 'ESP32 development kit', 'prizes', 'Dev kits', 'ESP32-DEVKITC', 'pcs', 15, 60],
-      ['PZ-HWW-1', 'Hardware wallet', 'prizes', 'Hardware wallets', 'HW1-GRY', 'pcs', 10, 30],
-      ['PR-STK-LOGO', 'MLH logo sticker', 'print', 'Stickers', null, 'pcs', 500, 5000],
-      ['PR-PC-2026', 'Season 2026 postcard', 'print', 'Postcards', null, 'pcs', 200, 1500],
-      ['PR-FLY-A5', 'Hackathon flyer A5', 'print', 'Flyers', null, 'pcs', 300, 2000],
-      ['CS-TAPE-48', 'Packing tape 48mm', 'consumables', 'Tapes', null, 'roll', 12, 60],
-      ['CS-CUTTER', 'Box cutter', 'consumables', 'Cutters', null, 'pcs', 4, 10],
-      ['CS-ZIP-M', 'Zipper bag (medium)', 'consumables', 'Zipper bags', '20x25cm', 'pcs', 200, 1000],
-      ['EV-TCLOTH', 'MLH table cloth', 'event_supplies', 'Table cloths', '6ft', 'pcs', 4, 12],
-      ['EV-BANNER', 'MLH vinyl banner', 'event_supplies', 'Banners', '3x1m', 'pcs', 2, 6],
-      ['EV-STANDEE', 'MLH roll-up standee', 'event_supplies', 'Standees', null, 'pcs', 2, 8],
-      ['EV-HWLAB-1', 'Hardware lab kit', 'event_supplies', 'Hardware lab', 'Lab box A', 'set', 1, 3],
+      ['PZ-KB-K120', 'Mechanical keyboard', 'prizes', 'K120-US', 'pcs', 10, 42],
+      ['PZ-IOT-KIT', 'IoT starter kit', 'prizes', 'IOT-SK-2', 'set', 5, 24],
+      ['PZ-ESP32', 'ESP32 development kit', 'prizes', 'ESP32-DEVKITC', 'pcs', 15, 60],
+      ['PZ-HWW-1', 'Hardware wallet', 'prizes', 'HW1-GRY', 'pcs', 10, 30],
+      ['PR-STK-LOGO', 'MLH logo sticker', 'print', null, 'pcs', 500, 5000],
+      ['PR-PC-2026', 'Season 2026 postcard', 'print', null, 'pcs', 200, 1500],
+      ['PR-FLY-A5', 'Hackathon flyer A5', 'print', null, 'pcs', 300, 2000],
+      ['SW-TEE-M', 'Partner t-shirt (M)', 'swag', null, 'pcs', 20, 120],
+      ['SW-STK-GH', 'Partner sticker pack', 'swag', null, 'pack', 50, 400],
+      ['CS-TAPE-48', 'Packing tape 48mm', 'consumables', null, 'roll', 12, 60],
+      ['CS-CUTTER', 'Box cutter', 'consumables', null, 'pcs', 4, 10],
+      ['CS-ZIP-M', 'Zipper bag (medium)', 'consumables', '20x25cm', 'pcs', 200, 1000],
+      ['EV-TCLOTH', 'MLH table cloth', 'event_supplies', '6ft', 'pcs', 4, 12],
+      ['EV-BANNER', 'MLH vinyl banner', 'event_supplies', '3x1m', 'pcs', 2, 6],
+      ['EV-STANDEE', 'MLH roll-up standee', 'event_supplies', null, 'pcs', 2, 8],
+      ['EV-HWLAB-1', 'Hardware lab kit', 'event_supplies', 'Lab box A', 'set', 1, 3],
     ];
     const ids = {};
-    for (const [sku, name, category, kind, model_number, unit, reorder_level, opening_qty] of items) {
-      ids[sku] = createItem(state, { sku, name, category, kind, model_number, unit, reorder_level, opening_qty }, ctx).item.id;
+    for (const [sku, name, category, model_number, unit, reorder_level, opening_qty] of items) {
+      ids[sku] = createItem(state, { sku, name, category, model_number, unit, reorder_level, opening_qty }, ctx).item.id;
     }
     const lines = (arr) => arr.map(([sku, quantity]) => ({ item_id: ids[sku], quantity }));
     recordBatch(state, { type: 'ship', reference: 'ORD-10421', party: 'HackIndia Delhi', lines: lines([['PR-STK-LOGO', 800], ['PR-FLY-A5', 300], ['CS-ZIP-M', 120], ['EV-TCLOTH', 4], ['EV-BANNER', 2], ['EV-STANDEE', 3]]) }, ctx);
@@ -843,11 +833,11 @@
   }
 
   return {
-    CATEGORIES, KINDS, STRICT_KIND_CATEGORIES, RETURNABLE_CATEGORY, TYPES, BATCH_TYPES,
+    CATEGORIES, CATEGORY_HINTS, RETURNABLE_CATEGORY, TYPES, BATCH_TYPES,
     INWARD_SOURCES, REF_REQUIRED_SOURCES, EVENT_RETURN, SCRAP_REASONS, UNITS,
-    InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory, normalizeKind, validateHeader,
+    InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory, validateHeader,
     emptyState, defaultCtx, balanceOf, statusFor, stockLevels,
-    recordMovement, recordBatch, reverseMovement, createItem, updateItem, setItemActive, importItems, OTHER_KIND, upgradePerms, effectivePerms,
+    recordMovement, recordBatch, reverseMovement, createItem, updateItem, setItemActive, importItems, upgradePerms, effectivePerms,
     normalizeProduct, findProduct, addProduct, removeProduct, importProducts,
     PERMISSIONS, ROLES, ROLE_PERMS, samePerms,
     ensureOrders, importOrders, matchSku, setOrderStatus, deleteOrder, orderLineStatus, orderSummaries, ORDER_PROGRESS,

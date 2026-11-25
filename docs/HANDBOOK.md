@@ -117,14 +117,20 @@ Stock is never typed in. Every change is an **entry** in an append-only ledger (
   can't take the last unit.
 - Multi-item entries (`record_batch`) are all-or-nothing.
 - Entries can't be edited or deleted (a trigger blocks it). Mistakes are fixed by **Reverse**.
-- Items are archived, never deleted. SKUs are unique (case-insensitive) and permanent.
+- Items are archived, never deleted. SKUs are unique (case-insensitive); they can be changed with *Edit item details* (`update_item`).
 
-**Categories and kinds:** Partner prizes, Print material (kind must be Stickers / Postcards / Flyers /
-Business cards / Other print), Consumables, Event supplies (returnable). Lists are at the top of
-`js/logic.js`; print kinds and the category list are also enforced in the database.
+**Categories (one field):** Partner prizes (`prizes`), Print material (`print`), Partner swag (`swag`),
+Other consumables (`consumables`), Event supplies (`event_supplies`, returnable: drives "out at events"
+and *Event return*). Each has a Dashboard card and an Inventory filter. The list and the help text per
+category are at the top of `js/logic.js` (`CATEGORIES`, `CATEGORY_HINTS`); the database checks the
+category too (`items_category_check`, `create_item`, `update_item`).
+Until 2026-11-25 items also had a **kind** (sub-label, e.g. Stickers, Keyboards). The product owner
+decided one field was enough because nothing depended on kind. The `items.kind` column still holds the
+old values but is optional and unused; `create_item` / `update_item` keep a `p_kind` parameter that is
+ignored, so older app versions don't break.
 
 **Product list vs. items:** `products` is the global SKU list people pick from. A product becomes an
-**item** (with stock) the first time someone sets it up and gives it a category and kind. Products
+**item** (with stock) the first time someone sets it up and gives it a category. Products
 never set up are "dormant". Items and products are linked by SKU.
 
 ## 5. Orders (ShipStation)
@@ -235,6 +241,7 @@ short-lived signed links.
 | `007_orders` | orders, order lines, SKU matches, `movements.order_id`, order views and functions |
 | `008_order_addresses` | ship-to details per order (packers only); re-import fills them in |
 | `009_item_permissions` | item code editable; `manage_items` split into add / edit / archive; admins always have everything |
+| `010_one_category_field` | Partner swag category added, "Consumables" shown as Other consumables, kind no longer required or checked |
 
 All are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
@@ -248,7 +255,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 70, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 69, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.
