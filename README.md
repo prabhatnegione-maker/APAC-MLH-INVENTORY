@@ -73,7 +73,9 @@ Rules that are always enforced, by the database itself, not just the screen:
 | Add products to the list | ✓ | ✓ | ✓ | – |
 | Scrap | ✓ | ✓ | – | – |
 | Physical count adjustment | ✓ | ✓ | – | – |
-| Add / edit / archive items, import, photos | ✓ | ✓ | – | – |
+| Add items, import items | ✓ | ✓ | – | – |
+| Edit item details (code, name, category, kind…) and photos | ✓ | ✓ | – | – |
+| Archive / restore items | ✓ | ✓ | – | – |
 | Remove products / upload product list, delete orders | ✓ | – | – | – |
 | Reverse entries | ✓ | – | – | – |
 | Manage users and permissions | ✓ | – | – | – |
@@ -82,6 +84,7 @@ Rules that are always enforced, by the database itself, not just the screen:
 - **Change someone's access:** Team → Edit. **Reset a password:** Team → Reset password.
 - **Deactivate** instead of deleting: they can't sign in, but their history stays. You can't deactivate yourself, and there must always be at least one active admin.
 - People with Inward (e.g. Staff) can set up a product from the product list while recording inward (no opening stock); adding brand-new items is for Managers and Admins.
+- **Admins can always do everything**; their ticks are locked on. Every other role can be customised per person.
 - Permissions are enforced by the database, not just hidden in the screens.
 - Logins are created by a small Supabase server function (`supabase/functions/admin-users`) so the secret service key never reaches the browser.
 

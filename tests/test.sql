@@ -73,9 +73,9 @@ update movements set qty_change = 999;                               -- expect e
 delete from movements;                                               -- expect error
 insert into movements(item_id,type,qty_change,balance_after) values (:kb,'inward',5,5);  -- expect error
 insert into admins(user_id) values ('22222222-2222-2222-2222-222222222222');            -- expect error
-update items set sku='NEW' where sku='PZ-KB';                        -- expect error
-update items set kind='Posters' where sku='PR-STK';                  -- expect error: print kind
-update items set kind='Mechanical keyboards', reorder_level=30 where sku='PZ-KB';
+update items set sku='NEW' where sku='PZ-KB';                        -- expect error: items change only through update_item
+select update_item((select id from items where sku='PR-STK'),'PR-STK','Logo sticker','print','Posters');  -- expect error: print kind
+select sku, kind, reorder_level from update_item((select id from items where sku='PZ-KB'),'PZ-KB','Keyboard','prizes','Mechanical keyboards','K120','pcs',30,null);
 -- import
 select import_items('[{"sku":"A","name":"Tape","category":"consumables","kind":"Tapes","opening_qty":"5"},{"sku":"B","name":"Flyer","category":"print","kind":"Posters"}]');  -- expect error: row 2
 select import_items('[{"sku":"A","name":"Tape","category":"consumables","kind":"Tapes","opening_qty":"5","unit":"roll"},{"sku":"B","name":"Flyer","category":"print","kind":"Flyers","reorder_level":"2"}]');
@@ -113,7 +113,7 @@ select record_batch('ship', jsonb_build_array(jsonb_build_object('item_id',(sele
 select record_movement((select id from items where sku='PZ-KB'),'adjust',1);                                                              -- expect error
 select add_product('Viewer product');                                                                                                     -- expect error
 select create_item('V1','x','prizes','x');                                                                                                -- expect error
-update items set reorder_level = 1 where sku='PZ-KB';                                                                                     -- 0 rows (policy)
+select update_item((select id from items where sku='PZ-KB'),'PZ-KB','Keyboard','prizes','Keyboards');                                    -- expect error: can't edit items
 select * from my_access();
 select count(*) as viewer_sees_users from user_access;                                                                                    -- 1 (self)
 \echo '--- packer: ship only'
@@ -249,4 +249,40 @@ set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
 set request.jwt.claims = '{"email":"viewer@example.com"}';
 select count(*) as viewer_sees_addresses from order_addresses;                                  -- 0
 insert into order_addresses (order_id, name) select id, 'x' from orders limit 1;               -- expect error: no direct writes
+reset role;
+
+-- ---------- editing items (SKU editable) + split item permissions ----------
+\echo '--- item editing'
+set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+set request.jwt.claims = '{"email":"staff@example.com"}';
+select (select count(*) from movements where item_id = (select id from items where sku='PZ-KB')) as kb_moves_before \gset
+select sku, name, kind from update_item((select id from items where sku='PZ-KB'),' PZ-KB-120 ','Keyboard K120','prizes','Keyboards','K120','pcs',5,null);  -- manager renames the code
+select count(*) = :kb_moves_before as history_kept from movements where item_id = (select id from items where sku='PZ-KB-120');
+select (select count(*) from products where sku='PZ-KB-120') as new_in_list, (select count(*) from products where lower(sku)='pz-kb') as old_in_list;  -- 1, 0 (renamed)
+select external_sku, our_sku from sku_matches where lower(external_sku)='pz-kb';                   -- orders using the old code keep matching
+select distinct (select sku from items where id = ls.item_id) as now_matches from order_line_status ls where lower(ls.sku)='pz-kb';  -- PZ-KB-120
+select update_item((select id from items where sku='PZ-KB-120'),'pr-stk','x','prizes','Keyboards');  -- expect error: code used by another item
+select update_item((select id from items where sku='PZ-KB-120'),'','x','prizes','Keyboards');        -- expect error: code required
+select update_item('00000000-0000-0000-0000-000000000000','Q','x','prizes','Keyboards');            -- expect error: not found
+select sku, is_active from set_item_active((select id from items where sku='A'), false);           -- manager archives
+select sku, is_active from set_item_active((select id from items where sku='A'), true);            -- and restores
+\echo '--- split permissions'
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select perms from set_user_access('77777777-7777-7777-7777-777777777777', 'New Person', 'staff', array['add_items'], true);
+select set_user_access('77777777-7777-7777-7777-777777777777', null, 'staff', array['manage_items']);  -- expect error: old permission name
+select perms @> role_perms('admin') and perms <@ role_perms('admin') as admin_always_full from set_user_access('77777777-7777-7777-7777-777777777777', null, 'admin', array['ship'], true);
+select perms from set_user_access('77777777-7777-7777-7777-777777777777', null, 'staff', array['add_items'], true);
+set request.jwt.claim.sub = '77777777-7777-7777-7777-777777777777';
+set request.jwt.claims = '{"email":"new@example.com"}';
+select sku from create_item('NP-1','New person item','consumables','Tapes',null,'pcs',0,null,3);    -- add_items: can add with opening stock
+select update_item((select id from items where sku='NP-1'),'NP-2','x','consumables','Tapes');      -- expect error: no edit_items
+select set_item_active((select id from items where sku='NP-1'), false);                            -- expect error: no archive_items
+reset role;
+update user_access set perms = '{}' where user_id = '11111111-1111-1111-1111-111111111111';        -- even with no ticks stored...
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select sku from update_item((select id from items where sku='NP-1'),'NP-2','New person item','consumables','Tapes');  -- ...an admin can still edit
 reset role;

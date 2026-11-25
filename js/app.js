@@ -149,12 +149,12 @@
     { path: 'scrap', label: 'Scrap', icon: 'scrap', perm: 'scrap' },
     'sep',
     { path: 'history', label: 'History', icon: 'history' },
-    { path: 'import', label: 'Import items', icon: 'upload', perm: 'manage_items' },
+    { path: 'import', label: 'Import items', icon: 'upload', perm: 'add_items' },
     { path: 'team', label: 'Team', icon: 'users', perm: 'manage_users' },
     'sep',
     { path: 'settings', label: 'Settings', icon: 'settings' },
   ];
-  const ROUTE_PERM = { ship: 'ship', inward: 'inward', scrap: 'scrap', import: 'manage_items', team: 'manage_users' };
+  const ROUTE_PERM = { ship: 'ship', inward: 'inward', scrap: 'scrap', import: 'add_items', team: 'manage_users' };
   const ROUTES = {
     dashboard: viewDashboard,
     inventory: viewInventory,
@@ -312,7 +312,7 @@
       view.innerHTML = pageHead('Dashboard', 'Overview of stock across the warehouse', actions) + `
         <div class="card empty" style="padding:56px 20px">
           <strong>No items yet</strong>Add your items with their day-0 stock to get started.
-          ${can('manage_items') ? `<div class="row-actions" style="justify-content:center;margin-top:16px">
+          ${can('add_items') ? `<div class="row-actions" style="justify-content:center;margin-top:16px">
             <a class="btn" href="#/import">${ICON.upload}Import from spreadsheet</a>
             <a class="btn primary" href="#/inventory?add=1">${ICON.plus}Add an item</a>
           </div>` : ''}
@@ -381,7 +381,7 @@
     const f = { q: '', cat: params.get('cat') || '', kind: '', status: params.get('status') || '', archived: false };
 
     view.innerHTML = pageHead('Inventory', 'Every item and how many are on hand right now',
-      can('manage_items') ? `<a class="btn" href="#/import">${ICON.upload}Import</a><button class="btn primary" id="add-item">${ICON.plus}Add item</button>` : '') + `
+      can('add_items') ? `<a class="btn" href="#/import">${ICON.upload}Import</a><button class="btn primary" id="add-item">${ICON.plus}Add item</button>` : '') + `
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search name, code, kind or model…"></div>
@@ -457,18 +457,21 @@
     ]));
     kindOptions();
     draw();
-    if (params.get('add') && can('manage_items')) { history.replaceState(null, '', '#/inventory'); openItemForm(); }
+    if (params.get('add') && can('add_items')) { history.replaceState(null, '', '#/inventory'); openItemForm(); }
   }
 
   function kindField(category, value) {
     const list = L.KINDS[category] || [];
     if (!category) return `<label>Kind <span class="req">*</span></label><select class="select" name="kind" disabled><option>Choose a category first</option></select>`;
-    if (L.STRICT_KIND_CATEGORIES.includes(category)) {
-      return `<label>Kind <span class="req">*</span></label><select class="select" name="kind">
-        ${value && list.includes(value) ? '' : '<option value="">Choose…</option>'}${list.map((k) => `<option ${k === value ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
-    }
-    return `<label>Kind <span class="req">*</span></label><input class="input" name="kind" list="kinds-${category}" value="${esc(value || '')}" placeholder="e.g. ${esc(list.slice(0, 2).join(', '))}">
-      <datalist id="kinds-${category}">${list.map((k) => `<option value="${esc(k)}">`).join('')}</datalist>`;
+    const strict = L.STRICT_KIND_CATEGORIES.includes(category);
+    // Every option is always shown (a type-in box only suggested what matched the current text).
+    // Categories other than Print material also allow a custom kind via "Something else…".
+    const custom = !strict && value && !list.includes(value);
+    const opts = (custom ? [value, ...list] : list).map((k) => `<option ${k === value ? 'selected' : ''}>${esc(k)}</option>`).join('');
+    return `<label>Kind <span class="req">*</span></label><select class="select" name="kind">
+        ${value && (custom || list.includes(value)) ? '' : '<option value="">Choose…</option>'}${opts}
+        ${strict ? '' : `<option value="${L.OTHER_KIND}">Something else…</option>`}</select>
+      ${strict ? '' : `<input class="input" name="kind_other" placeholder="Type the kind" hidden style="margin-top:8px">`}`;
   }
 
   // opts.locked: SKU + name come from the product list and can't be edited here.
@@ -480,8 +483,9 @@
     return `
       <div class="field-row">
         <div class="field"><label>Item code (SKU) ${isNew ? '<span class="req">*</span>' : ''}</label>
-          <input class="input mono" name="sku" value="${esc(i.sku)}" ${isNew ? lock : 'disabled'} placeholder="e.g. PR-STK-LOGO">
-          ${isNew && !opts.locked ? '<span class="hint">A unique code. Cannot be changed later.</span>' : ''}</div>
+          <input class="input mono" name="sku" value="${esc(i.sku)}" ${isNew ? lock : ''} placeholder="e.g. PR-STK-LOGO">
+          ${isNew && !opts.locked ? '<span class="hint">A unique code. It can be changed later by people who can edit items.</span>' : ''}
+          ${!isNew ? '<span class="hint">Must stay unique. Past entries stay with the item.</span>' : ''}</div>
         <div class="field"><label>Category <span class="req">*</span></label>
           <select class="select" name="category">${!i.category ? '<option value="">Choose…</option>' : ''}${Object.entries(L.CATEGORIES).map(([k, v]) => opt(k, v, i.category === k)).join('')}</select></div>
       </div>
@@ -504,10 +508,18 @@
   // Swap the Kind field when the category changes.
   function wireKind(form) {
     const cat = $('select[name=category]', form);
+    const wireOther = () => {
+      const sel = $('select[name=kind]', form), other = $('input[name=kind_other]', form);
+      if (!sel || !other) return;
+      sel.onchange = () => { other.hidden = sel.value !== L.OTHER_KIND; if (!other.hidden) other.focus(); };
+    };
     cat.addEventListener('change', () => {
       const cur = $('[name=kind]', form);
-      $('#kind-field', form).innerHTML = kindField(cat.value, cur && !cur.disabled ? cur.value : '');
+      const keep = cur && !cur.disabled && cur.value !== L.OTHER_KIND ? cur.value : '';
+      $('#kind-field', form).innerHTML = kindField(cat.value, keep);
+      wireOther();
     });
+    wireOther();
   }
 
   // Products from the list that aren't in inventory yet.
@@ -570,7 +582,7 @@
     const [products, stock] = await Promise.all([store.listProducts(), store.listStock()]);
     if (isStale()) return;
     const admin = can('manage_products');
-    const canSetUp = can('manage_items') || can('inward');
+    const canSetUp = can('add_items') || can('inward');
     productIndex = new Map(products.map((p) => [p.id, p]));
     const bySku = new Map(stock.map((i) => [i.sku.toLowerCase(), i]));
     // Everyone sees products that are set up in inventory. Admins can also list dormant ones
@@ -619,7 +631,7 @@
       $$('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openItem(a.dataset.open); }));
       $$('[data-setup]').forEach((b) => (b.onclick = async () => {
         const p = products.find((x) => x.id === b.dataset.setup);
-        const item = await openItemForm('', p, { noOpening: !can('manage_items') });
+        const item = await openItemForm('', p, { noOpening: !can('add_items') });
         if (item) openItem(item.id);
       }));
       $$('[data-del]').forEach((b) => (b.onclick = () => {
@@ -685,7 +697,7 @@
   function openProduct(id) {
     const p = productIndex.get(id);
     if (!p) return;
-    const canSetUp = can('manage_items') || can('inward');
+    const canSetUp = can('add_items') || can('inward');
     const admin = can('manage_products');
     openModal({
       title: p.name, submitLabel: canSetUp ? 'Set up this product' : 'Close',
@@ -708,7 +720,7 @@
       onSubmit: async () => {
         if (!canSetUp) return;
         setTimeout(async () => {
-          const item = await openItemForm('', p, { noOpening: !can('manage_items') });
+          const item = await openItemForm('', p, { noOpening: !can('add_items') });
           if (item) { refresh(); openItem(item.id); }
         }, 0);
       },
@@ -732,7 +744,7 @@
     const i = stock.find((x) => x.id === id);
     if (!i) return toast('Item not found', 'error');
     const photo = i.photo_path ? (await store.photoUrls([i.photo_path]))[i.photo_path] : null;
-    const canPhoto = can('manage_items');
+    const canPhoto = can('edit_items');
     if (closeDrawer) closeDrawer();
     const ov = document.createElement('div'); ov.className = 'overlay';
     const d = document.createElement('aside'); d.className = 'drawer';
@@ -756,8 +768,8 @@
           ${i.is_active && can('ship') ? `<a class="btn primary" href="#/ship?item=${q}">${ICON.ship}Pack & ship</a>` : ''}
           ${i.is_active && can('inward') ? `<a class="btn" href="#/inward?item=${q}">${ICON.inward}Inward</a>` : ''}
           ${i.is_active && can('scrap') ? `<a class="btn" href="#/scrap?item=${q}">${ICON.scrap}Scrap</a>` : ''}
-          ${can('manage_items') ? `<button class="btn" id="edit">Edit</button>
-          <button class="btn ${i.is_active ? 'danger' : ''}" id="arch">${i.is_active ? 'Archive' : 'Restore'}</button>` : ''}
+          ${can('edit_items') ? '<button class="btn" id="edit">Edit</button>' : ''}
+          ${can('archive_items') ? `<button class="btn ${i.is_active ? 'danger' : ''}" id="arch">${i.is_active ? 'Archive' : 'Restore'}</button>` : ''}
         </div>
         <div class="meta-grid">
           <div><div class="k">Reorder level</div><div class="v">${fmtN(i.reorder_level)} ${esc(i.unit)}</div></div>
@@ -820,14 +832,24 @@
     if ($('#edit', d)) $('#edit', d).onclick = () => openModal({
       title: 'Edit item', body: itemFields(i, false), submitLabel: 'Save changes', onMount: wireKind,
       onSubmit: async (fd) => {
-        await store.updateItem(i.id, { ...Object.fromEntries(fd), is_active: i.is_active });
-        toast('Item updated'); refresh(); openItem(i.id);
+        const v = Object.fromEntries(fd);
+        const newSku = String(v.sku || '').trim();
+        const go = async () => { await store.updateItem(i.id, v); toast('Item updated'); refresh(); openItem(i.id); };
+        if (newSku && newSku !== i.sku) {
+          const clash = stock.find((x) => x.id !== i.id && x.sku.toLowerCase() === newSku.toLowerCase());
+          if (clash) throw new Error(`Another item already uses the code "${newSku}" (${clash.name}).`);
+          // A new code is a big change: confirm first.
+          return confirmModal(`Change the code from ${i.sku} to ${newSku}?`,
+            'All past entries stay with this item. Imported orders that use the old code will still match it, and the product list is updated.',
+            'Change code', 'primary', go);
+        }
+        await go();
       },
     });
     if ($('#arch', d)) $('#arch', d).onclick = () => i.is_active
       ? confirmModal(`Archive ${i.name}?`, 'Archived items are hidden from lists and cannot be moved. History is kept and you can restore it any time.', 'Archive', 'out-btn',
-        async () => { await store.updateItem(i.id, { ...i, is_active: false }); toast('Item archived'); refresh(); openItem(i.id); })
-      : store.updateItem(i.id, { ...i, is_active: true }).then(() => { toast('Item restored'); refresh(); openItem(i.id); }, (e) => toast(e.message, 'error'));
+        async () => { await store.setItemActive(i.id, false); toast('Item archived'); refresh(); openItem(i.id); })
+      : store.setItemActive(i.id, true).then(() => { toast('Item restored'); refresh(); openItem(i.id); }, (e) => toast(e.message, 'error'));
 
     const adj = $('#adjust', d);
     if (adj) adj.onsubmit = async (e) => {
@@ -1608,11 +1630,11 @@
     return L.ROLE_PERMS[u.role] && !L.samePerms(u.perms || [], L.ROLE_PERMS[u.role]) ? `${base} (custom)` : base;
   };
 
-  function permMatrix(selected) {
+  function permMatrix(selected, isAdmin) {
     return `<div class="perm-grid">
       <div class="perm-row perm-view"><span>View dashboard, inventory, history, export</span><span class="badge plain">Everyone</span></div>
       ${L.PERMISSIONS.map(([k, label]) => `
-        <label class="perm-row"><span>${esc(label)}</span><input type="checkbox" name="perm" value="${k}" ${selected.includes(k) ? 'checked' : ''}></label>`).join('')}
+        <label class="perm-row"><span>${esc(label)}</span><input type="checkbox" name="perm" value="${k}" ${isAdmin || selected.includes(k) ? 'checked' : ''} ${isAdmin ? 'disabled' : ''}></label>`).join('')}
     </div>`;
   }
 
@@ -1629,9 +1651,13 @@
       <div class="field"><label>Role <span class="req">*</span></label>
         <div class="seg role-seg">${Object.entries(L.ROLES).map(([k, v]) => `<button type="button" data-role="${k}" class="${u.role === k ? 'on' : ''}">${esc(v)}</button>`).join('')}</div>
         <input type="hidden" name="role" value="${esc(u.role)}"></div>
-      <div class="field" style="margin-bottom:0"><label>Permissions</label>${permMatrix(u.perms || [])}
-        <span class="hint">Choosing a role fills these in. Tick or untick to customise for this person.</span></div>`;
+      <div class="field" style="margin-bottom:0"><label>Permissions</label>${permMatrix(u.perms || [], u.role === 'admin')}
+        <span class="hint" id="perm-hint">${permHint(u.role)}</span></div>`;
   }
+
+  const permHint = (role) => role === 'admin'
+    ? 'Admins can always do everything. Choose another role to customise.'
+    : 'Choosing a role fills these in. Tick or untick to customise for this person.';
 
   function tempPassword() {
     const words = ['parcel', 'sticker', 'banner', 'postcard', 'standee', 'tape', 'flyer', 'crate'];
@@ -1643,7 +1669,9 @@
     $$('.role-seg button', form).forEach((b) => (b.onclick = () => {
       $$('.role-seg button', form).forEach((x) => x.classList.toggle('on', x === b));
       $('input[name=role]', form).value = b.dataset.role;
-      $$('input[name=perm]', form).forEach((c) => (c.checked = L.ROLE_PERMS[b.dataset.role].includes(c.value)));
+      const admin = b.dataset.role === 'admin';
+      $$('input[name=perm]', form).forEach((c) => { c.checked = admin || L.ROLE_PERMS[b.dataset.role].includes(c.value); c.disabled = admin; });
+      $('#perm-hint', form).textContent = permHint(b.dataset.role);
     }));
     const gen = $('#gen-pw', form);
     if (gen) gen.onclick = () => { $('input[name=password]', form).value = tempPassword(); };

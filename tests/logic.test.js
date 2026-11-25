@@ -170,6 +170,28 @@ assert.deepStrictEqual(r2.rows, [{ name: 'A name', sku: 'A-SKU' }]);
   assert.deepStrictEqual(L.orderSummaries(old), []);
 }
 
+// editing items: every detail incl. the code; history, product list and order matches follow
+{
+  const e = L.emptyState();
+  const it = L.createItem(e, { sku: 'PZ-KB', name: 'Keyboard', category: 'prizes', kind: 'Keyboards', opening_qty: 5 }, ctx).item;
+  L.createItem(e, { sku: 'PR-STK', name: 'Sticker', category: 'print', kind: 'Stickers' }, ctx);
+  L.importOrders(e, [{ order_number: 'SS-1', sku: 'pz-kb', quantity: 1 }], ctx);
+  L.updateItem(e, it.id, { sku: ' PZ-KB-120 ', name: 'Keyboard K120', category: 'consumables', kind: L.OTHER_KIND, kind_other: 'Gadgets', reorder_level: 2 }, ctx);
+  assert.deepStrictEqual([it.sku, it.name, it.category, it.kind, it.reorder_level], ['PZ-KB-120', 'Keyboard K120', 'consumables', 'Gadgets', 2]);
+  assert.strictEqual(L.stockLevels(e).find((x) => x.id === it.id).on_hand, 5);                      // history kept
+  assert.deepStrictEqual(e.products.map((p) => p.sku).sort(), ['PR-STK', 'PZ-KB-120']);              // product renamed
+  assert.deepStrictEqual(e.sku_matches.map((m) => [m.external_sku, m.our_sku]), [['PZ-KB', 'PZ-KB-120']]);  // order code kept matching
+  throws(() => L.updateItem(e, it.id, { sku: 'pr-stk' }, ctx), /Another item already uses the code "pr-stk"/);
+  throws(() => L.updateItem(e, it.id, { sku: '' }, ctx), /SKU\) is required/);
+  throws(() => L.updateItem(e, it.id, { category: 'print', kind: 'Posters' }, ctx), /Stickers, Postcards/);
+  L.setItemActive(e, it.id, false); assert.strictEqual(it.is_active, false);
+  L.setItemActive(e, it.id, true); assert.strictEqual(it.is_active, true);
+}
+// permissions: old "manage_items" becomes three; admins always have everything
+assert.deepStrictEqual(L.upgradePerms(['ship', 'manage_items']).sort(), ['add_items', 'archive_items', 'edit_items', 'ship']);
+assert.deepStrictEqual(L.effectivePerms('admin', []).sort(), L.ROLE_PERMS.admin.slice().sort());
+assert.deepStrictEqual(L.effectivePerms('staff', ['add_items']), ['add_items']);
+assert.ok(!L.PERMISSIONS.some((p) => p[0] === 'manage_items'));
 // sample data is consistent
 const demo = L.sampleState('demo');
 assert.ok(L.stockLevels(demo).every((i) => i.on_hand >= 0));

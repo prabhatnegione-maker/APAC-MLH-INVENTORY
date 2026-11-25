@@ -58,7 +58,9 @@
     ['add_products', 'Add products to the list'],
     ['scrap', 'Scrap'],
     ['adjust', 'Physical count adjustment'],
-    ['manage_items', 'Add / edit / archive items, import'],
+    ['add_items', 'Add items, import items'],
+    ['edit_items', 'Edit item details (code, name, category, kind…) and photos'],
+    ['archive_items', 'Archive / restore items'],
     ['manage_products', 'Remove products / upload product list'],
     ['reverse', 'Reverse entries'],
     ['manage_users', 'Manage users and permissions'],
@@ -66,11 +68,19 @@
   const ROLES = { admin: 'Admin', manager: 'Manager', staff: 'Staff', viewer: 'Viewer' };
   const ROLE_PERMS = {
     admin: PERMISSIONS.map((p) => p[0]),
-    manager: ['ship', 'inward', 'add_products', 'scrap', 'adjust', 'manage_items'],
+    manager: ['ship', 'inward', 'add_products', 'scrap', 'adjust', 'add_items', 'edit_items', 'archive_items'],
     staff: ['ship', 'inward', 'add_products'],
     viewer: [],
   };
   const samePerms = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+  // Before 2026-11-25 one permission ("manage_items") covered adding, editing and archiving items.
+  const upgradePerms = (perms) => {
+    const p = (perms || []).filter((x) => x !== 'manage_items');
+    if ((perms || []).includes('manage_items')) ['add_items', 'edit_items', 'archive_items'].forEach((x) => { if (!p.includes(x)) p.push(x); });
+    return p;
+  };
+  // Admins can always do everything.
+  const effectivePerms = (role, perms) => (role === 'admin' ? ROLE_PERMS.admin.slice() : upgradePerms(perms));
 
   class InventoryError extends Error {
     constructor(message) { super(message); this.name = 'InventoryError'; }
@@ -115,7 +125,10 @@
     return v;
   }
 
+  // The Kind dropdown has "Something else…" (value OTHER_KIND) with a text box named kind_other.
+  const OTHER_KIND = '__other';
   function normalizeItem(input) {
+    if (input.kind === OTHER_KIND) input = { ...input, kind: input.kind_other };
     const sku = clean(input.sku);
     const name = clean(input.name);
     if (!sku) fail('Item code (SKU) is required.');
@@ -410,15 +423,41 @@
     return { item, movement };
   }
 
-  const EDITABLE = ['name', 'category', 'kind', 'model_number', 'unit', 'reorder_level', 'notes', 'is_active'];
+  const EDITABLE = ['sku', 'name', 'category', 'kind', 'kind_other', 'model_number', 'unit', 'reorder_level', 'notes'];
 
-  function updateItem(state, id, patch) {
+  // Mirrors update_item in the database: every detail can change, including the code (SKU).
+  // History stays with the item; the product list and order SKU matches follow a new code.
+  function updateItem(state, id, patch, ctx) {
     const item = state.items.find((i) => i.id === id);
     if (!item) fail('Item not found.');
     const merged = { ...item };
     for (const k of EDITABLE) if (k in patch) merged[k] = patch[k];
     const data = normalizeItem(merged);
-    Object.assign(item, data, { is_active: merged.is_active !== false });
+    const lc = (v) => String(v || '').toLowerCase();
+    const oldSku = item.sku;
+    if (state.items.some((i) => i.id !== id && lc(i.sku) === lc(data.sku))) fail(`Another item already uses the code "${data.sku}".`);
+    Object.assign(item, data);
+    if (data.sku !== oldSku) {
+      const taken = (state.products || []).some((p) => lc(p.sku) === lc(data.sku) && lc(p.sku) !== lc(oldSku));
+      if (!taken) {
+        const old = (state.products || []).find((p) => lc(p.sku) === lc(oldSku));
+        if (old) old.sku = data.sku; else addProduct(state, { sku: data.sku, name: data.name }, ctx || defaultCtx());
+      }
+      if (lc(data.sku) !== lc(oldSku)) {
+        state.sku_matches = state.sku_matches || [];
+        state.sku_matches.forEach((m) => { if (lc(m.our_sku) === lc(oldSku)) m.our_sku = data.sku; });
+        if ((state.order_lines || []).some((l) => lc(l.sku) === lc(oldSku)) && !state.sku_matches.some((m) => lc(m.external_sku) === lc(oldSku))) {
+          state.sku_matches.push({ external_sku: oldSku, our_sku: data.sku, created_at: (ctx || defaultCtx()).now(), created_by_email: (ctx || defaultCtx()).user });
+        }
+      }
+    }
+    return item;
+  }
+
+  function setItemActive(state, id, active) {
+    const item = state.items.find((i) => i.id === id);
+    if (!item) fail('Item not found.');
+    item.is_active = active !== false;
     return item;
   }
 
@@ -808,7 +847,7 @@
     INWARD_SOURCES, REF_REQUIRED_SOURCES, EVENT_RETURN, SCRAP_REASONS, UNITS,
     InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory, normalizeKind, validateHeader,
     emptyState, defaultCtx, balanceOf, statusFor, stockLevels,
-    recordMovement, recordBatch, reverseMovement, createItem, updateItem, importItems,
+    recordMovement, recordBatch, reverseMovement, createItem, updateItem, setItemActive, importItems, OTHER_KIND, upgradePerms, effectivePerms,
     normalizeProduct, findProduct, addProduct, removeProduct, importProducts,
     PERMISSIONS, ROLES, ROLE_PERMS, samePerms,
     ensureOrders, importOrders, matchSku, setOrderStatus, deleteOrder, orderLineStatus, orderSummaries, ORDER_PROGRESS,

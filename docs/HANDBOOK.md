@@ -168,6 +168,8 @@ Deleting orders needs **Remove products** (admins).
 ## 6. Users and permissions
 
 Roles are presets; individual ticks can be changed per person on the Team page.
+**Admins can always do everything**: `has_perm()` returns true for any active user whose role is `admin`,
+`set_user_access` always stores the full list for admins, and the Team screen locks every tick for them.
 
 | Permission (code) | Admin | Manager | Staff | Viewer |
 |---|:-:|:-:|:-:|:-:|
@@ -177,7 +179,9 @@ Roles are presets; individual ticks can be changed per person on the Team page.
 | `add_products` | ✓ | ✓ | ✓ | – |
 | `scrap` | ✓ | ✓ | – | – |
 | `adjust` physical count | ✓ | ✓ | – | – |
-| `manage_items` add/edit/archive, import, photos | ✓ | ✓ | – | – |
+| `add_items` add items (with opening stock), import items | ✓ | ✓ | – | – |
+| `edit_items` edit every item detail incl. the code (SKU), photos | ✓ | ✓ | – | – |
+| `archive_items` archive / restore items | ✓ | ✓ | – | – |
 | `manage_products` remove products, upload list, delete orders | ✓ | – | – | – |
 | `reverse` entries | ✓ | – | – | – |
 | `manage_users` | ✓ | – | – | – |
@@ -186,6 +190,10 @@ Enforced in the database: `has_access()`, `has_perm(p)`, `_require_perm(p, messa
 security on every table. There must always be at least one active admin who can manage users
 (`_guard_last_admin`). Deactivated users can't see anything. The UI hides what you can't do, but
 that is only cosmetic.
+
+History: until 2026-11-25 one permission, `manage_items`, covered adding, editing and archiving items, and
+the item code could never be changed. Migration `009_item_permissions` split it into the three above
+(everyone who had it got all three) and made the code editable.
 
 ## 7. Database reference
 
@@ -201,6 +209,8 @@ Functions the app calls (all `security definer`, `search_path = public`, permiss
 |---|---|
 | `my_access()` | the signed-in user's role and permissions |
 | `create_item`, `import_items` | add items (+ opening stock) one by one or from CSV |
+| `update_item` | edit an item, including its code (SKU). Past entries stay (they point to the item's id); the product list entry is renamed and order SKU matches follow the new code, and if imported orders used the old code directly a match old → new is added |
+| `set_item_active` | archive / restore |
 | `record_movement` | single entry (count adjustment) |
 | `record_batch(type, lines, reason, reference, party, note, order_id)` | inward / ship / scrap, many lines, optional order |
 | `reverse_movement` | admin undo |
@@ -224,6 +234,7 @@ short-lived signed links.
 | `006_small_photos` | photo bucket limited to 200 KB JPEG |
 | `007_orders` | orders, order lines, SKU matches, `movements.order_id`, order views and functions |
 | `008_order_addresses` | ship-to details per order (packers only); re-import fills them in |
+| `009_item_permissions` | item code editable; `manage_items` split into add / edit / archive; admins always have everything |
 
 All are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
@@ -237,7 +248,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 63, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 70, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.

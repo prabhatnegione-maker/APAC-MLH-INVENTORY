@@ -99,7 +99,8 @@
     }
     async isReversed(id) { return this.state.movements.some((m) => m.reverses_id === id); }
     async createItem(input) { const r = L.createItem(this.state, input, this.ctx); this._save(); return r.item; }
-    async updateItem(id, patch) { const r = L.updateItem(this.state, id, patch); this._save(); return r; }
+    async updateItem(id, patch) { const r = L.updateItem(this.state, id, patch, this.ctx); this._save(); return r; }
+    async setItemActive(id, active) { const r = L.setItemActive(this.state, id, active); this._save(); return r; }
     async recordMovement(input) { const r = L.recordMovement(this.state, input, this.ctx); this._save(); return r; }
     async recordBatch(input) { const r = L.recordBatch(this.state, input, this.ctx); this._save(); return r; }
     async reverseMovement(id, note) { const r = L.reverseMovement(this.state, id, note, this.ctx); this._save(); return r; }
@@ -138,6 +139,7 @@
     // Team (demo only keeps it in this browser; the live version creates real logins)
     _team() {
       if (!this.state.team) this.state.team = [{ user_id: 'demo', email: 'Demo user', full_name: 'Demo user', role: 'admin', perms: L.ROLE_PERMS.admin.slice(), is_active: true, created_at: new Date().toISOString() }];
+      this.state.team.forEach((u) => { u.perms = L.effectivePerms(u.role, u.perms); }); // older saved demos used "manage_items"
       return this.state.team;
     }
     _guardAdmin(team) {
@@ -150,14 +152,14 @@
       if (String(u.password || '').length < 8) throw new Error('The temporary password must be at least 8 characters.');
       if (!L.ROLES[u.role]) throw new Error('Please choose a role.');
       if (this._team().some((x) => x.email === email)) throw new Error('A user with this email already exists.');
-      this._team().push({ user_id: L.defaultCtx().newId(), email, full_name: u.full_name || null, role: u.role, perms: (u.perms || L.ROLE_PERMS[u.role]).slice(), is_active: true, created_at: new Date().toISOString() });
+      this._team().push({ user_id: L.defaultCtx().newId(), email, full_name: u.full_name || null, role: u.role, perms: L.effectivePerms(u.role, u.perms || L.ROLE_PERMS[u.role]), is_active: true, created_at: new Date().toISOString() });
       this._save();
     }
     async setUserAccess(userId, a) {
       if (!L.ROLES[a.role]) throw new Error('Please choose a role.');
       const team = JSON.parse(JSON.stringify(this._team()));
       const u = team.find((x) => x.user_id === userId); if (!u) throw new Error('User not found.');
-      Object.assign(u, { full_name: a.full_name || null, role: a.role, perms: [...new Set(a.perms || L.ROLE_PERMS[a.role])] });
+      Object.assign(u, { full_name: a.full_name || null, role: a.role, perms: L.effectivePerms(a.role, [...new Set(a.perms || L.ROLE_PERMS[a.role])]) });
       this._guardAdmin(team); this.state.team = team; this._save();
     }
     async setUserActive(userId, active) {
@@ -210,6 +212,7 @@
       const row = !error && Array.isArray(data) ? data[0] : null;
       this.access = row ? { ...row, perms: row.perms || [] } : { role: null, perms: [], is_active: false };
       if (!this.access.is_active) this.access.perms = [];
+      else this.access.perms = L.effectivePerms(this.access.role, this.access.perms); // admins: everything
       this.isAdmin = this.access.perms.includes('manage_users');
     }
     async _admin(body) {
@@ -301,10 +304,14 @@
       }));
     }
     async updateItem(id, patch) {
-      const d = L.normalizeItem({ sku: 'x', ...patch });
-      const body = { name: d.name, category: d.category, kind: d.kind, model_number: d.model_number, unit: d.unit, reorder_level: d.reorder_level, notes: d.notes };
-      if ('is_active' in patch) body.is_active = !!patch.is_active;
-      return check(await this.sb.from('items').update(body).eq('id', id).select().single());
+      const d = L.normalizeItem(patch);
+      return check(await this.sb.rpc('update_item', {
+        p_id: id, p_sku: d.sku, p_name: d.name, p_category: d.category, p_kind: d.kind, p_model_number: d.model_number,
+        p_unit: d.unit, p_reorder_level: d.reorder_level, p_notes: d.notes,
+      }));
+    }
+    async setItemActive(id, active) {
+      return check(await this.sb.rpc('set_item_active', { p_id: id, p_active: !!active }));
     }
     async recordMovement(input) {
       const qty = L.wholeNumber(input.quantity, input.type === 'adjust' ? 'Counted quantity' : 'Quantity');

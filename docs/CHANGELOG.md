@@ -2,6 +2,17 @@
 
 Newest first. Database changes list the migration that applies them to the live project.
 
+## 2026-11-25
+- **Item code (SKU) can now be edited** (migration `009_item_permissions`). It must stay unique and the app
+  asks for confirmation. Past entries stay with the item; the product list and order SKU matches follow the new
+  code, so imported orders keep matching.
+- **Kind is now a dropdown that always shows every option**, plus *Something else…* for a custom kind
+  (Print material keeps its fixed list). Before, it was a type-in box whose suggestions only showed what
+  matched the current text, so it looked impossible to change.
+- **Item permissions split:** "Add / edit / archive items, import" is now three ticks: *Add items, import
+  items*, *Edit item details and photos*, *Archive / restore items*. Everyone who had the old one has all three.
+- **Admins can always do everything**, enforced by the database; their ticks are locked on the Team screen.
+
 ## 2026-11-20 (evening)
 - **New look: "MLH colours" is the default** (MLH red/blue/yellow stripe, blue active menu, red main
   buttons, coloured dashboard cards), picked from three theme previews.
