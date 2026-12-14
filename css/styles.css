@@ -159,6 +159,7 @@ tr.muted td .main-line { text-decoration: line-through; }
 /* ---------- Toolbar & inputs ---------- */
 .toolbar { display: flex; gap: 10px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .toolbar .spacer { flex: 1; }
+.select[hidden] { display: none; }
 .input, .select, textarea.input {
   height: 38px; padding: 0 12px;
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm);

@@ -2,6 +2,10 @@
 
 Newest first. Database changes list the migration that applies them to the live project.
 
+## 2026-12-14
+- **Products page: category filter.** A dropdown next to the search shows each category with its product count. It works with search and the In inventory / All views, is hidden on Dormant (no category yet), and can be linked to directly (`#/products?cat=swag`). No database change.
+- Live database had been paused by Supabase (free plan, about a week of no activity); restored on 2026-12-10 with all data intact.
+
 ## 2026-11-25 (later)
 - **One field instead of two: Category.** Kind was removed from the app (forms, Inventory filter, import,
   export, lists) because nothing depended on it and it caused confusion. Migration `010_one_category_field`.

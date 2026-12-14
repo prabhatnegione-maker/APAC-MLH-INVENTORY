@@ -554,7 +554,9 @@
     // (in the product list but never set up). Dormant products still appear when adding items / inward.
     const dormantCount = products.filter((p) => !bySku.has(p.sku.toLowerCase())).length;
     const wanted = params.get('show');
-    const f = { q: '', show: admin && ['new', 'all'].includes(wanted) ? wanted : 'in' };
+    const f = { q: '', show: admin && ['new', 'all'].includes(wanted) ? wanted : 'in', cat: L.CATEGORIES[params.get('cat')] ? params.get('cat') : '' };
+    // Category filter: only products set up in inventory have a category (dormant ones don't yet).
+    const catCount = (k) => products.filter((p) => { const inv = bySku.get(p.sku.toLowerCase()); return inv && inv.category === k; }).length;
     view.innerHTML = pageHead('Products', admin
       ? 'Products set up in inventory. Dormant products are in the product list but have never been set up.'
       : 'Products set up in inventory. To add stock for another product from the list, use Inward.',
@@ -562,6 +564,10 @@
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search product name or SKU…"></div>
+          <select class="select" id="cat" aria-label="Category" style="width:auto">
+            <option value="">All categories</option>
+            ${Object.entries(L.CATEGORIES).map(([k, v]) => `<option value="${k}" ${f.cat === k ? 'selected' : ''}>${esc(v)} (${fmtN(catCount(k))})</option>`).join('')}
+          </select>
           ${admin ? `<div class="seg" id="show"><button data-v="in">In inventory</button><button data-v="new">Dormant (${fmtN(dormantCount)})</button><button data-v="all">All</button></div>` : ''}
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
         </div>
@@ -572,11 +578,14 @@
       </div>`;
     const draw = () => {
       $$('#show button').forEach((b) => b.classList.toggle('on', b.dataset.v === f.show));
+      $('#cat').hidden = f.show === 'new';
+      const cat = f.show === 'new' ? '' : f.cat;
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       const rows = products.filter((p) => {
         const inv = bySku.get(p.sku.toLowerCase());
         if (f.show === 'new' && inv) return false;
         if (f.show === 'in' && !inv) return false;
+        if (cat && (!inv || inv.category !== cat)) return false;
         const hay = (p.name + ' ' + p.sku).toLowerCase();
         return terms.every((t) => hay.includes(t));
       });
@@ -592,7 +601,7 @@
             ${admin ? `<button class="btn sm danger" data-del="${esc(p.id)}">Remove</button>` : ''}
           </div></td></tr>`;
       }).join('') + (rows.length > 500 ? `<tr><td colspan="4"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>` : '')
-        : `<tr><td colspan="4"><div class="empty"><strong>No products found</strong>${f.show === 'in' && !f.q ? 'Nothing is set up in inventory yet. Products get set up the first time stock is added (Add item or Inward).' : 'Try a different search.'}</div></td></tr>`;
+        : `<tr><td colspan="4"><div class="empty"><strong>No products found</strong>${cat && !f.q ? `Nothing in ${esc(catLabel(cat))} yet. Move items here with Edit → Category.` : f.show === 'in' && !f.q ? 'Nothing is set up in inventory yet. Products get set up the first time stock is added (Add item or Inward).' : 'Try a different search.'}</div></td></tr>`;
       $$('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openItem(a.dataset.open); }));
       $$('[data-setup]').forEach((b) => (b.onclick = async () => {
         const p = products.find((x) => x.id === b.dataset.setup);
@@ -609,6 +618,7 @@
       }));
     };
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
+    $('#cat').onchange = (e) => { f.cat = e.target.value; draw(); };
     $$('#show button').forEach((b) => (b.onclick = () => { f.show = b.dataset.v; draw(); }));
     if ($('#add-prod')) $('#add-prod').onclick = () => openModal({
       title: 'Add product', submitLabel: 'Add product',
