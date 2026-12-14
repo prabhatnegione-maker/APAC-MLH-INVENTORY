@@ -260,7 +260,7 @@
     }
     async createUser(u) { return this._admin({ action: 'create', ...u }); }
     async setUserAccess(userId, a) {
-      return check(await this.sb.rpc('set_user_access', { p_user_id: userId, p_full_name: a.full_name || null, p_role: a.role, p_perms: a.perms, p_active: true }));
+      return check(await this.sb.rpc('set_user_access', { p_user_id: userId, p_full_name: a.full_name || null, p_role: a.role, p_perms: a.perms }));
     }
     async setUserActive(userId, active) { return this._admin({ action: 'set_active', user_id: userId, active }); }
     async resetPassword(userId, password) { return this._admin({ action: 'reset_password', user_id: userId, password }); }

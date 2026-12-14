@@ -72,6 +72,9 @@ assert.deepStrictEqual(rows, [{ sku: 'X-1', name: 'Box, small', category: 'Consu
 assert.deepStrictEqual(unknownHeaders, ['Colour']);
 assert.strictEqual(L.rowsFromCSV(L.CSV_TEMPLATE).rows.length, 5);
 assert.ok(L.toCSV([{ a: '=SUM(A1)' }], [{ label: 'a', value: 'a' }]).includes("'=SUM"));
+assert.ok(L.toCSV([{ a: '\t=1+1' }], [{ label: 'a', value: 'a' }]).includes("'\t=1+1"));   // leading tab neutralised
+assert.ok(L.toCSV([{ a: '\r=1+1' }], [{ label: 'a', value: 'a' }]).includes("'\r=1+1"));   // leading carriage return too
+assert.ok(!L.toCSV([{ a: 'Hello' }], [{ label: 'a', value: 'a' }]).includes("'Hello"));
 
 
 // product list

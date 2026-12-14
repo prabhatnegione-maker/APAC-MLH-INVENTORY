@@ -150,6 +150,7 @@ select set_user_active('11111111-1111-1111-1111-111111111111', false);          
 select set_user_access('11111111-1111-1111-1111-111111111111', null, 'manager');                -- expect error: last admin
 select set_user_active('77777777-7777-7777-7777-777777777777', false);
 select is_active from user_access where user_id='77777777-7777-7777-7777-777777777777';
+select is_active as still_inactive_after_edit from set_user_access('77777777-7777-7777-7777-777777777777', 'New Person', 'staff', array['ship'], true);  -- f: editing never reactivates
 select count(*) as admin_sees_users from user_access;
 insert into user_access(user_id, role) values ('77777777-7777-7777-7777-777777777777','admin');  -- expect error: direct write blocked
 reset role;
@@ -271,6 +272,7 @@ select sku, is_active from set_item_active((select id from items where sku='A'),
 \echo '--- split permissions'
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 set request.jwt.claims = '{"email":"admin@example.com"}';
+select set_user_active('77777777-7777-7777-7777-777777777777', true);                              -- reactivating is its own step
 select perms from set_user_access('77777777-7777-7777-7777-777777777777', 'New Person', 'staff', array['add_items'], true);
 select set_user_access('77777777-7777-7777-7777-777777777777', null, 'staff', array['manage_items']);  -- expect error: old permission name
 select perms @> role_perms('admin') and perms <@ role_perms('admin') as admin_always_full from set_user_access('77777777-7777-7777-7777-777777777777', null, 'admin', array['ship'], true);
@@ -286,4 +288,21 @@ set role authenticated;
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 set request.jwt.claims = '{"email":"admin@example.com"}';
 select sku from update_item((select id from items where sku='NP-1'),'NP-2','New person item','consumables','Tapes');  -- ...an admin can still edit
+reset role;
+
+-- ---------- audit fixes 2026-12-14: delete_order is admin-only ----------
+\echo '--- delete order admin-only'
+update user_access set perms = role_perms('admin') where user_id = '11111111-1111-1111-1111-111111111111';  -- undo the empty-ticks test above
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select import_orders('[{"order_number":"DEL-1","sku":"PR-STK","quantity":1}]');
+select perms from set_user_access('55555555-5555-5555-5555-555555555555', 'Pat Packer', 'staff', array['ship','manage_products'], true);
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"pat@example.com"}';
+select delete_order((select id from orders where order_number='DEL-1'));                          -- expect error: product-list tick is not admin
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select delete_order((select id from orders where order_number='DEL-1'));                          -- admin can
+select count(*) as del1_gone from orders where order_number='DEL-1';
 reset role;

@@ -513,7 +513,7 @@
     const esc = (v) => {
       if (v == null) return '';
       let s = String(v);
-      if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = "'" + s; // stop spreadsheet formula injection
+      if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; // stop spreadsheet formula injection (incl. leading tab / CR)
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
     const lines = [columns.map((c) => esc(c.label)).join(',')];

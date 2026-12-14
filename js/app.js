@@ -1191,7 +1191,7 @@
     const [orders, addrs] = await Promise.all([store.listOrders(), can('ship') ? store.listOrderAddresses(null) : Promise.resolve([])]);
     if (isStale()) return;
     const addrBy = new Map(addrs.map((a) => [a.order_id, a]));
-    const canShip = can('ship'), admin = can('manage_products');
+    const canShip = can('ship'), admin = can('manage_users'); // deleting orders is admin-only
     const canSelect = canShip || admin;
     const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all'].includes(params.get('show')) ? params.get('show') : 'topack' };
     const isOpen = (o) => o.progress === 'open' || o.progress === 'partly_packed';
@@ -1377,7 +1377,7 @@
     let data;
     try { data = await store.getOrder(id); } catch (e) { return toast(e.message, 'error'); }
     const { order: o, lines, movements, address } = data;
-    const canShip = can('ship'), admin = can('manage_products');
+    const canShip = can('ship'), admin = can('manage_users'); // deleting orders is admin-only
     const reversed = new Set(movements.filter((m) => m.reverses_id).map((m) => m.reverses_id));
     lines.forEach((l) => { if (l.product_id && !l.item_id) productIndex.set(l.product_id, { id: l.product_id, sku: l.matched_sku || l.sku, name: l.product_name, source: 'csv' }); });
     const lineState = (l) => {

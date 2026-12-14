@@ -188,13 +188,15 @@ Roles are presets; individual ticks can be changed per person on the Team page.
 | `add_items` add items (with opening stock), import items | ✓ | ✓ | – | – |
 | `edit_items` edit every item detail incl. the code (SKU), photos | ✓ | ✓ | – | – |
 | `archive_items` archive / restore items | ✓ | ✓ | – | – |
-| `manage_products` remove products, upload list, delete orders | ✓ | – | – | – |
+| `manage_products` remove products, upload list | ✓ | – | – | – |
 | `reverse` entries | ✓ | – | – | – |
-| `manage_users` | ✓ | – | – | – |
+| `manage_users` users and permissions; deleting orders (admins only) | ✓ | – | – | – |
 
 Enforced in the database: `has_access()`, `has_perm(p)`, `_require_perm(p, message)`, and row level
 security on every table. There must always be at least one active admin who can manage users
-(`_guard_last_admin`). Deactivated users can't see anything. The UI hides what you can't do, but
+(`_guard_last_admin`). Deactivated users can't see anything. Active/inactive changes only through
+`set_user_active` (which also bans or unbans the login); `set_user_access` (editing role and ticks) never
+changes it, so an edit can't quietly bring back a deactivated person (fixed 2026-12-14). The UI hides what you can't do, but
 that is only cosmetic.
 
 History: until 2026-11-25 one permission, `manage_items`, covered adding, editing and archiving items, and
@@ -242,6 +244,7 @@ short-lived signed links.
 | `008_order_addresses` | ship-to details per order (packers only); re-import fills them in |
 | `009_item_permissions` | item code editable; `manage_items` split into add / edit / archive; admins always have everything |
 | `010_one_category_field` | Partner swag category added, "Consumables" shown as Other consumables, kind no longer required or checked |
+| `011_audit_fixes` | editing a user keeps them deactivated; deleting orders is admin-only (security audit 2026-12-14) |
 
 All are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
@@ -255,7 +258,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 69, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 70, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.

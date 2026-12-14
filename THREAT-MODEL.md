@@ -77,6 +77,8 @@ handle live data.
   - I7 Multi-line entries are all-or-nothing. Enforced: `supabase/schema.sql` `record_batch`.
   - I8 Only `manage_users` can change permissions, and at least one active admin always remains. Enforced: `supabase/schema.sql` `set_user_access`, `set_user_active`, `_guard_last_admin`.
   - I9 Functions run with a fixed search path. Enforced: `supabase/schema.sql` `set search_path = public` on every security-definer function.
+  - I15 Editing a person's role or ticks never changes whether they are active; only `set_user_active` does. Enforced: `supabase/schema.sql` `set_user_access` (on conflict keeps `is_active`).
+  - I16 Deleting an order needs `manage_users` (admins), and never one with packed stock. Enforced: `supabase/schema.sql` `delete_order`.
 - sinks: inserts into `movements`, `items`, `products`, `orders`, `order_lines`, `order_addresses`, `sku_matches`, `user_access`
 
 ### S3 Photo storage
@@ -102,7 +104,7 @@ handle live data.
 - input: everything read from the database; CSV files chosen by P4; the URL hash
 - invariants:
   - I13 All data placed into HTML is escaped. Enforced: `js/app.js` `esc`.
-  - I14 CSV exports neutralise spreadsheet formulas. Enforced: `js/logic.js` `toCSV`.
+  - I14 CSV exports neutralise spreadsheet formulas, including values that start with a tab or carriage return. Enforced: `js/logic.js` `toCSV`.
 - sinks: `innerHTML`, file downloads, clipboard, signed photo URLs
 
 ## Global invariants

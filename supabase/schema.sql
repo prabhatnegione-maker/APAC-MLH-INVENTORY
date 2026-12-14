@@ -280,7 +280,7 @@ create function public.set_user_access(
   p_full_name text,
   p_role      text,
   p_perms     text[] default null,
-  p_active    boolean default true
+  p_active    boolean default true   -- used only when the person is added; editing keeps their active state
 ) returns public.user_access
 language plpgsql security definer set search_path = public as $$
 declare
@@ -307,7 +307,9 @@ begin
   values (p_user_id, v_email, nullif(btrim(p_full_name), ''), p_role, v_perms, coalesce(p_active, true), auth.jwt() ->> 'email')
   on conflict (user_id) do update set
     email = excluded.email, full_name = excluded.full_name, role = excluded.role, perms = excluded.perms,
-    is_active = excluded.is_active, updated_at = now(), updated_by_email = excluded.updated_by_email
+    updated_at = now(), updated_by_email = excluded.updated_by_email
+    -- is_active is deliberately not changed here: activating and deactivating go through set_user_active
+    -- (which also bans or unbans the login), so an edit can never quietly bring back a deactivated person.
   returning * into v_row;
 
   perform public._guard_last_admin();
@@ -995,7 +997,7 @@ end $$;
 create function public.delete_order(p_order_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public._require_perm('manage_products', 'Only an admin can delete orders.');
+  perform public._require_perm('manage_users', 'Only an admin can delete orders.');
   if exists (select 1 from public.movements where order_id = p_order_id) then
     raise exception 'Stock has already been packed for this order, so it can''t be deleted. Cancel it instead.';
   end if;
