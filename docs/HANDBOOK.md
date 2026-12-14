@@ -268,6 +268,19 @@ Always test on a local copy before touching the live database.
   desktop and phone (390 px) sizes. `tests/fixtures/shipstation_sample.csv` is a sample export for
   trying the order import.
 
+### Security reviews
+
+- **`THREAT-MODEL.md`** (repository root) says who can attack the system, what each surface must keep true
+  (with the file and function that enforces it), and what a finding must show. Security tools read it.
+  It is a **draft written by Claude on 2026-12-14**; entries marked `(assumed)` need an owner's check.
+  Keep it current when a change adds a screen, a database function or a permission.
+- Audits use Cloudflare's open-source **security-audit** skill (github.com/cloudflare/security-audit-skill,
+  MIT). Install it in Claude via Customize → Skills → Upload a skill (ZIP of `skills/security-audit`).
+  For one change, ask for a *diff review* (minutes). For the whole repository, ask for a *full audit*: about
+  15 read-only agents and 30 minutes for this codebase.
+- Audit results (findings, baseline) contain vulnerability details: keep them out of the repository.
+  First audit: 2026-12-14, 0 critical/high, 1 medium, 5 low; summarised in the Security Assessment doc.
+
 ## 9. Making a change (checklist)
 
 1. Change the rule in `supabase/schema.sql` **and** write `supabase/migrations/NNN_name.sql` for the

@@ -3,6 +3,8 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-12-14
+- **Security audit** with Cloudflare's security-audit skill: 0 critical or high, 1 medium (weak temporary
+  passwords), 5 low (3 new). Added a draft **`THREAT-MODEL.md`** for owners to review. No code change yet.
 - **Products page: category filter.** A dropdown next to the search shows each category with its product count. It works with search and the In inventory / All views, is hidden on Dormant (no category yet), and can be linked to directly (`#/products?cat=swag`). No database change.
 - Live database had been paused by Supabase (free plan, about a week of no activity); restored on 2026-12-10 with all data intact.
 

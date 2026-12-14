@@ -1,0 +1,109 @@
+# Threat model: APAC Inventory (MLH India warehouse)
+<!-- threat-model-format: 1 -->
+<!-- DRAFT 2026-12-14, written by Claude from the code. Not yet reviewed by an owner. -->
+
+## System
+A warehouse inventory web app for MLH's APAC (India) warehouse: stock of prizes, print material, swag,
+consumables and event supplies; inward, packing & shipping, scrap; ShipStation orders imported from CSV.
+Static site on Vercel (`index.html`, `js/`, `css/`), no build step; data, rules and logins in one Supabase
+project (Postgres with row-level security, Storage, Auth, one Edge Function). Used by a small internal team
+(about 3 to 10 people) (assumed). Internet-facing: anyone can load the site and reach the Supabase API with the
+public key in `js/config.js`. `tests/`, `supabase/seed_products.sql` and demo mode (`LocalStore`) do not
+handle live data.
+
+## Principals
+- P1 Internet visitor: anyone, no login. Controls: any HTTP request to the site, the Supabase REST/RPC/Storage/Auth
+  APIs (with the public key) and the Edge Function. Trusted for: nothing.
+- P2 Signed-in stranger: has an Auth login but no active `user_access` row (self-sign-up if enabled, a
+  deactivated teammate, a half-created user). Controls: the same requests with a valid JWT. Trusted for: nothing.
+- P3 Viewer: active, no permissions. Controls: reads. Trusted for: viewing stock, items, orders and history.
+- P4 Staff / Manager: active, with ticks from `ship`, `inward`, `add_products`, `scrap`, `adjust`, `add_items`,
+  `edit_items`, `archive_items`, `manage_products`, `reverse`. Controls: every argument of the RPCs their ticks
+  allow, CSV files they import (item, product and ShipStation order files), photos they upload, free-text fields.
+  Trusted for: exactly the actions ticked.
+- P5 Admin (role `admin`, holds `manage_users`): trusted for everything, including users and permissions.
+- P6 ShipStation export / product-list CSV: data that a P4 imports; names, addresses and SKUs typed by third
+  parties (event organisers, customers). Trusted for: nothing; treated as untrusted text.
+
+## Assets
+- A1 Stock ledger (`movements`): the record of every unit in or out. Wrong or deleted entries mean lost goods
+  or false counts.
+- A2 Ship-to personal data (`order_addresses`): names, addresses, phones of recipients.
+- A3 Accounts and permissions (`user_access`, Supabase Auth): control of who can do what.
+- A4 Item, product and order records, including SKU matches that decide which stock an order consumes.
+- A5 Item photos (Storage bucket `item-photos`, private).
+- A6 Sessions of signed-in users (Supabase JWT in browser storage).
+
+## Wanted
+- W1 A P1 or P2 reads or changes any data. Where: S1, S2, S3, S4. Why: the app is on the internet. (assumed)
+- W2 A P3/P4 performs an action their ticks do not allow, or raises their own permissions. Where: S2, S4. (assumed)
+- W3 A stock entry is changed, deleted or recorded so that a balance goes negative or the ledger no longer sums to
+  stock. Where: S2. (assumed)
+- W4 Script injection: text from P4 or P6 (item names, SKUs, notes, addresses, CSV cells) runs as code in another
+  user's browser, or a session token is taken. Where: S5. (assumed)
+- W5 Ship-to personal data reaches someone without the `ship` permission. Where: S1, S2. (assumed)
+- W6 Takeover of an admin account. Where: S4, S5. (assumed)
+
+## Not wanted
+(None stated by the owners yet.)
+
+## Validation
+- V1 A finding names the principal (P1 to P6), the exact request or file they send, and the path from the entry
+  point to the operation, with file and symbol for each step.
+- V2 Database rules can be checked with `tests/test.sql` on a local Postgres with `tests/supabase_stub.sql`
+  (see `tests/README.md`); app rules with `node tests/logic.test.js`.
+- V3 A missing browser hardening (headers, script pinning) counts as a finding only with the concrete attack it
+  enables. (assumed)
+
+## Surfaces
+### S1 Database tables and views (Supabase REST)
+- paths: `supabase/schema.sql`, `supabase/migrations/*.sql`
+- reached by: P1, P2, P3, P4, P5
+- input: table and view reads with any filter; direct INSERT/UPDATE/DELETE attempts
+- invariants:
+  - I1 Every table has row-level security; reads need an active team member. Enforced: `supabase/schema.sql` `has_access`, policies "active users can view …".
+  - I2 Ship-to details are readable only with the `ship` permission. Enforced: `supabase/schema.sql` policy "packers can view ship-to details".
+  - I3 No table accepts direct writes from clients except `items.photo_path` (needs `edit_items`). Enforced: `supabase/schema.sql` grants and policy "item editors can set item photos".
+  - I4 Stock entries are append-only. Enforced: `supabase/schema.sql` `prevent_ledger_changes`, trigger `movements_append_only`.
+- sinks: reads of A1 to A4
+
+### S2 Database functions (Supabase RPC)
+- paths: `supabase/schema.sql`, `supabase/migrations/*.sql`
+- reached by: P1 (refused), P2, P3, P4, P5
+- input: every RPC argument, including JSON row arrays from CSV imports
+- invariants:
+  - I5 Every function that changes data checks a permission first; active admins pass every check. Enforced: `supabase/schema.sql` `_require_perm`, `_require_user`, `has_perm`.
+  - I6 Stock can never go below zero, also under concurrent requests. Enforced: `supabase/schema.sql` `record_movement` (row lock `for update`, `_balance`).
+  - I7 Multi-line entries are all-or-nothing. Enforced: `supabase/schema.sql` `record_batch`.
+  - I8 Only `manage_users` can change permissions, and at least one active admin always remains. Enforced: `supabase/schema.sql` `set_user_access`, `set_user_active`, `_guard_last_admin`.
+  - I9 Functions run with a fixed search path. Enforced: `supabase/schema.sql` `set search_path = public` on every security-definer function.
+- sinks: inserts into `movements`, `items`, `products`, `orders`, `order_lines`, `order_addresses`, `sku_matches`, `user_access`
+
+### S3 Photo storage
+- paths: `supabase/schema.sql`, `supabase/migrations/005_item_photos.sql`, `supabase/migrations/006_small_photos.sql`, `js/store.js`
+- reached by: P1 (refused), P2, P3, P4
+- input: uploaded files and their paths
+- invariants:
+  - I10 The bucket is private; viewing needs an active member, changing needs `edit_items`; JPEG only, at most 200 KB. Enforced: `supabase/schema.sql` storage policies and bucket settings.
+- sinks: stored objects, signed URLs
+
+### S4 User-management Edge Function and Auth
+- paths: `supabase/functions/admin-users/*.ts`
+- reached by: P1, P2, P3, P4, P5
+- input: JSON body (`action`, `email`, `password`, `role`, `perms`, `user_id`) and the caller's bearer token
+- invariants:
+  - I11 Every action first checks that the caller has `manage_users`, using the caller's own token. Enforced: `supabase/functions/admin-users/handler.ts` `handle` (`has_perm`).
+  - I12 The service-role key is used only inside the function, never sent to a browser. Enforced: `supabase/functions/admin-users/index.ts`.
+- sinks: Auth user creation, password reset, ban/unban
+
+### S5 Browser app
+- paths: `index.html`, `js/*.js`, `css/*.css`
+- reached by: P1 (loads the page), P3, P4, P5; renders data from P4 and P6
+- input: everything read from the database; CSV files chosen by P4; the URL hash
+- invariants:
+  - I13 All data placed into HTML is escaped. Enforced: `js/app.js` `esc`.
+  - I14 CSV exports neutralise spreadsheet formulas. Enforced: `js/logic.js` `toCSV`.
+- sinks: `innerHTML`, file downloads, clipboard, signed photo URLs
+
+## Global invariants
+- G1 Permissions are enforced by the database; hiding a button in the app is cosmetic only. Enforced: `supabase/schema.sql` `_require_perm`, row-level security policies.
