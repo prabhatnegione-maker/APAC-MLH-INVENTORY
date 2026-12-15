@@ -11,6 +11,8 @@
 //   {"action":"note_changes", "apply"?: boolean}
 //       Note moved event dates in ShipStation's Custom Field 1, 2 or 3 (never overwriting other
 //       text). Dry run unless apply is true; writing also needs SHIPSTATION_ALLOW_WRITES=true. Admins.
+//       At most 10 orders per run, and no new write after 90 seconds, so the function always answers
+//       before Supabase's 150-second request limit; the rest show as "next run".
 
 import {
   checkEventDates, pullOrders, syncEventDates, EDITABLE_STATUSES,
@@ -27,11 +29,18 @@ export const cors = {
 type Client = any;
 export interface Deps {
   callerClient: (authHeader: string) => Client;   // acts as the signed-in user
-  shipstation: () => ShipStationClient | null;     // null when the API key isn't set
+  shipstation: (deadline?: number) => ShipStationClient | null;  // null when the API key isn't set
   ohq: () => OhqClient;
   writesAllowed: boolean;
   today?: () => string;
+  now?: () => number;
 }
+
+// Supabase cuts a request off after 150 seconds without a response. ShipStation may ask us to wait up
+// to a minute when the shared 40-calls-a-minute limit runs out, so we stop starting writes at 90 s and
+// never wait for ShipStation past 120 s: the function always gets to report what it did.
+export const STOP_WRITING_AFTER_MS = 90_000;
+export const SHIPSTATION_DEADLINE_MS = 120_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -73,18 +82,25 @@ function dateRows(checks: DateCheckResult[], shipstationIds = new Map<string, nu
       ohq_event_id: c.ohqEventId,
       original_event_date: c.originalDate,
       event_date: c.ohqStartDate,
+      ohq_event_status: c.ohqEvent?.status || null,
     }));
 }
+
+const CANCELLED = new Set(["cancelled", "canceled"]);
+const isCancelled = (c: DateCheckResult) => CANCELLED.has(String(c.ohqEvent?.status ?? "").trim().toLowerCase());
 
 const summarize = (checks: DateCheckResult[]) => ({
   checked: checks.filter((c) => c.ohqEventId).length,
   changed: checks.filter((c) => c.changed).map((c) => ({ order_number: c.orderNumber, original_event_date: c.originalDate, event_date: c.ohqStartDate })),
+  cancelled: checks.filter(isCancelled).map((c) => ({ order_number: c.orderNumber, event_date: c.ohqStartDate })),
   failed: checks.filter((c) => c.status === "ohq_error").length,
 });
 
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+  const now = deps.now ?? Date.now;
+  const started = now();
   try {
     const authHeader = req.headers.get("Authorization") || "";
     if (!authHeader.startsWith("Bearer ")) return json({ error: "You must be signed in." }, 401);
@@ -128,7 +144,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       return json({ ok: true, ...summarize(checks) });
     }
 
-    const shipstation = deps.shipstation();
+    const shipstation = deps.shipstation(started + SHIPSTATION_DEADLINE_MS);
     if (!shipstation) return json({ error: NOT_CONNECTED }, 503);
 
     if (action === "import") {
@@ -173,7 +189,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     if (apply && !deps.writesAllowed) {
       return json({ error: "Writing to ShipStation is switched off. Set the Supabase secret SHIPSTATION_ALLOW_WRITES=true to allow it." }, 403);
     }
-    const results = await syncEventDates(shipstation, deps.ohq(), { apply, today: deps.today?.() });
+    const results = await syncEventDates(shipstation, deps.ohq(), { apply, today: deps.today?.(), now, stopWritingAt: started + STOP_WRITING_AFTER_MS });
     const acted = results.filter((r) => r.outcome !== "skipped").map((r) => ({
       order_number: r.orderNumber, outcome: r.outcome, original_event_date: r.originalDate, event_date: r.ohqStartDate,
       field: r.plan && "slot" in r.plan ? r.plan.slot : null, value: r.plan?.action === "write" ? r.plan.value : null, detail: r.detail ?? null,

@@ -1,8 +1,9 @@
 -- 012: Event dates for Hack Day pack orders, and orders pulled from the ShipStation API.
 --  * orders get the ShipStation order id, the OHQ event id, the event date the order was placed for
 --    (original_event_date, from the order's internal note) and the event's current date in OHQ
---    (event_date), plus when it was last checked.
---  * order_summary adds event_date_changed.
+--    (event_date), the event's OHQ status (ohq_event_status, e.g. approved or cancelled), plus when it
+--    was last checked.
+--  * order_summary adds event_date_changed and event_cancelled.
 --  * set_order_event_dates stores what the shipstation-sync server function found (Packing & shipping).
 begin;
 
@@ -11,6 +12,7 @@ alter table public.orders
   add column ohq_event_id         text check (ohq_event_id ~ '^[0-9]+$'),
   add column original_event_date  date,
   add column event_date           date,
+  add column ohq_event_status     text check (ohq_event_status ~ '^[a-z][a-z _-]{0,39}$'),
   add column event_checked_at     timestamptz;
 
 drop view public.order_summary;
@@ -29,7 +31,8 @@ select
     else 'partly_packed'
   end                                 as progress,
   (o.event_date is not null and o.original_event_date is not null
-    and o.event_date <> o.original_event_date) as event_date_changed
+    and o.event_date <> o.original_event_date) as event_date_changed,
+  coalesce(o.ohq_event_status in ('cancelled', 'canceled'), false) as event_cancelled
 from public.orders o
 left join lateral (
   select count(*) as line_count, sum(s.quantity) as requested,
@@ -46,7 +49,9 @@ left join lateral (
 -- The shipstation-sync server function reads each order's internal note ("Original Event Date: …
 -- - https://organize.mlh.com/events/<id>…") and asks OHQ for the event's current start date.
 -- p_rows has one object per order: {"order_number", "shipstation_order_id", "ohq_event_id",
--- "original_event_date" (YYYY-MM-DD or null), "event_date" (YYYY-MM-DD or null)}.
+-- "original_event_date" (YYYY-MM-DD or null), "event_date" (YYYY-MM-DD or null), "ohq_event_status"}.
+-- event_date and ohq_event_status are replaced on every check (null when OHQ no longer returns the event);
+-- a status that doesn't look like one (letters, spaces, - and _) is stored as null rather than failing.
 -- Only orders already imported are updated; unknown order numbers are counted and skipped.
 create function public.set_order_event_dates(p_rows jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -58,6 +63,7 @@ declare
   v_ss      text;
   v_orig    date;
   v_date    date;
+  v_status  text;
   v_updated integer := 0;
   v_missing integer := 0;
 begin
@@ -82,11 +88,14 @@ begin
     exception when others then
       raise exception 'Row % (order %): the event dates must be YYYY-MM-DD.', v_idx, v_num;
     end;
+    v_status := lower(btrim(coalesce(v_row ->> 'ohq_event_status', '')));
+    if v_status !~ '^[a-z][a-z _-]{0,39}$' then v_status := null; end if;
     update public.orders
        set shipstation_order_id = coalesce(v_ss::bigint, shipstation_order_id),
            ohq_event_id = coalesce(v_event, ohq_event_id),
            original_event_date = coalesce(v_orig, original_event_date),
            event_date = v_date,
+           ohq_event_status = v_status,
            event_checked_at = now()
      where lower(order_number) = lower(v_num);
     if found then v_updated := v_updated + 1; else v_missing := v_missing + 1; end if;

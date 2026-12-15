@@ -8,6 +8,6 @@ export {
   DATE_CHANGE_NOTE_PREFIX, formatDateChangeNote, formatLongDate, formatShortDate, findOwnNoteSlot, planCustomFieldWrite, type CustomFieldPlan
 } from "./custom-fields.ts";
 export {
-  pullOrders, checkEventDates, syncEventDates, todayIso, DEFAULT_ORDER_NUMBER_PREFIX, EDITABLE_STATUSES,
+  pullOrders, checkEventDates, syncEventDates, todayIso, DEFAULT_ORDER_NUMBER_PREFIX, DEFAULT_MAX_WRITES, EDITABLE_STATUSES,
   type PullOrdersOptions, type CheckDatesOptions, type SyncOptions, type SyncResult, type SyncOutcome
 } from "./sync.ts";

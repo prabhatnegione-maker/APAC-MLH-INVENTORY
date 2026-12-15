@@ -44,7 +44,7 @@ export async function checkEventDates(orders: ShipStationOrder[], ohq: OhqClient
   return results;
 }
 
-export type SyncOutcome = "skipped" | "would_write" | "would_clear" | "written" | "cleared" | "blocked" | "not_editable" | "write_limit" | "failed";
+export type SyncOutcome = "skipped" | "would_write" | "would_clear" | "written" | "cleared" | "blocked" | "not_editable" | "write_limit" | "time_limit" | "failed";
 
 export interface SyncResult extends DateCheckResult {
   plan: CustomFieldPlan | null;
@@ -55,17 +55,24 @@ export interface SyncResult extends DateCheckResult {
 export interface SyncOptions extends PullOrdersOptions {
   apply?: boolean;
   maxWrites?: number;
+  /** Epoch ms: no new write starts after this, so the run can report back before the request times out. */
+  stopWritingAt?: number;
+  now?: () => number;
   today?: string;
   concurrency?: number;
   onResult?: (result: SyncResult) => void;
 }
+
+// Small on purpose: each write is two ShipStation calls, and ShipStation allows 40 a minute per key,
+// shared with Zoho's hourly import. Admins run it again for the rest.
+export const DEFAULT_MAX_WRITES = 10;
 
 export function todayIso(timeZone = "America/New_York", now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
 export async function syncEventDates(shipstation: ShipStationClient, ohq: OhqClient, options: SyncOptions = {}): Promise<SyncResult[]> {
-  const { apply = false, maxWrites = 25, today = todayIso(), concurrency, onResult, ...pull } = options;
+  const { apply = false, maxWrites = DEFAULT_MAX_WRITES, stopWritingAt = Infinity, now = Date.now, today = todayIso(), concurrency, onResult, ...pull } = options;
   const editable = new Set<string>(EDITABLE_STATUSES);
   const orders = await pullOrders(shipstation, { statuses: EDITABLE_STATUSES, ...pull });
   const checks = await checkEventDates(orders, ohq, { concurrency });
@@ -84,6 +91,7 @@ export async function syncEventDates(shipstation: ShipStationClient, ohq: OhqCli
     if (plan.action === "blocked") { report({ ...check, plan, outcome: "blocked", detail: "all three custom fields hold other text" }); continue; }
     if (!apply) { report({ ...check, plan, outcome: plan.action === "write" ? "would_write" : "would_clear" }); continue; }
     if (writes >= maxWrites) { report({ ...check, plan, outcome: "write_limit" }); continue; }
+    if (now() >= stopWritingAt) { report({ ...check, plan, outcome: "time_limit" }); continue; }
 
     try {
       const live = await shipstation.getOrder(listed.orderId);

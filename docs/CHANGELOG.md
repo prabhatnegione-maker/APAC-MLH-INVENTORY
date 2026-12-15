@@ -5,9 +5,11 @@ Newest first. Database changes list the migration that applies them to the live 
 ## 2026-12-15
 - **Sync from ShipStation and Hack Day event dates** (migration `012_order_event_dates`, new Edge Function
   `shipstation-sync`). Orders page: pull open orders from the ShipStation API (same rules as the CSV import),
-  see each Hack Day pack's event date from OHQ with a **Moved** badge and an *Event moved* filter, and (admins,
-  switched off until `SHIPSTATION_ALLOW_WRITES=true`) note moved dates in ShipStation's Custom Field 1, 2 or 3
-  without overwriting anything. Needs the ShipStation API key as Supabase secrets.
+  see each Hack Day pack's event date from OHQ with a **Moved** badge, a red **Event cancelled** badge when
+  the event is cancelled in OHQ, and an *Event moved or cancelled* filter, and (admins, switched off until
+  `SHIPSTATION_ALLOW_WRITES=true`) note moved dates in ShipStation's Custom Field 1, 2 or 3 without
+  overwriting anything, at most 10 orders per run so a run always finishes within Supabase's 150-second
+  request limit. Needs the ShipStation API key as Supabase secrets.
 
 ## 2026-12-14
 - **Security fixes from the audit** (migration `011_audit_fixes`): editing a deactivated person on the Team page

@@ -16,7 +16,7 @@ function ssOrder(id: number, number: string, country: string, note: string | nul
   };
 }
 
-function setup(opts: { perms?: string[]; orders?: ShipStationOrder[]; ohq?: Record<string, string>; dbOrders?: unknown[]; connected?: boolean; writes?: boolean } = {}) {
+function setup(opts: { perms?: string[]; orders?: ShipStationOrder[]; ohq?: Record<string, string>; ohqStatus?: Record<string, string>; dbOrders?: unknown[]; connected?: boolean; writes?: boolean; onPost?: () => void } = {}) {
   const rpcs: { fn: string; args: any }[] = [];
   const posts: any[] = [];
   const perms = opts.perms ?? ["ship"];
@@ -39,14 +39,14 @@ function setup(opts: { perms?: string[]; orders?: ShipStationOrder[]; ohq?: Reco
     if (u.hostname === "organize.mlh.com") {
       const id = u.pathname.split("/").pop()!;
       const d = opts.ohq?.[id];
-      return d ? json(200, { data: { attributes: { name: "E" + id, status: "upcoming", startDate: d } } }) : json(404, {});
+      return d ? json(200, { data: { attributes: { name: "E" + id, status: opts.ohqStatus?.[id] ?? "approved", startDate: d } } }) : json(404, {});
     }
     if (u.pathname === "/orders" && (init.method ?? "GET") === "GET") {
       const list = orders.filter((o) => o.orderStatus === u.searchParams.get("orderStatus"));
       return json(200, { orders: list, total: list.length, page: 1, pages: 1 });
     }
     if (u.pathname.startsWith("/orders/") && (init.method ?? "GET") === "GET") return json(200, orders.find((o) => String(o.orderId) === u.pathname.split("/").pop()));
-    if (u.pathname === "/orders/createorder") { const b = JSON.parse(String(init.body)); posts.push(b); return json(200, b); }
+    if (u.pathname === "/orders/createorder") { const b = JSON.parse(String(init.body)); posts.push(b); opts.onPost?.(); return json(200, b); }
     return json(404, {});
   };
   const deps = {
@@ -98,7 +98,7 @@ test("import pulls India orders, imports them as the caller, and stores OHQ even
   });
   assert.equal(imp.length, 2);
   const dates = s.rpcs.find((x) => x.fn === "set_order_event_dates")!.args.p_rows;
-  assert.deepEqual(dates, [{ order_number: "CM-EP-Pune-1", shipstation_order_id: 11, ohq_event_id: "16020", original_event_date: "2026-12-16", event_date: "2027-01-09" }]);
+  assert.deepEqual(dates, [{ order_number: "CM-EP-Pune-1", shipstation_order_id: 11, ohq_event_id: "16020", original_event_date: "2026-12-16", event_date: "2027-01-09", ohq_event_status: "approved" }]);
   assert.equal(s.posts.length, 0, "import never writes to ShipStation");
 });
 
@@ -142,4 +142,36 @@ test("note_changes is admin-only, dry run by default, and writing needs the swit
   assert.equal(w.body.results[0].outcome, "written");
   assert.equal(on.posts[0].advancedOptions.customField1, "Fragile");
   assert.equal(on.posts[0].advancedOptions.customField2, "Event date updated to Sat, Jan 9, 2027 on Dec 15, 2026 by organizer");
+});
+
+test("cancelled OHQ events are stored and reported", async () => {
+  const s = setup({ connected: false, ohq: { "1": "2027-01-09", "2": "2026-12-20" }, ohqStatus: { "1": "cancelled" }, dbOrders: [
+    { order_number: "CM-EP-A", ohq_event_id: "1", original_event_date: "2027-01-09" },
+    { order_number: "CM-EP-B", ohq_event_id: "2", original_event_date: "2026-12-20" },
+    { order_number: "CM-EP-C", ohq_event_id: "3", original_event_date: "2026-12-21" },
+  ] });
+  const r = await call({ action: "check_dates" }, s.deps);
+  assert.deepEqual(r.body.cancelled, [{ order_number: "CM-EP-A", event_date: "2027-01-09" }]);
+  assert.deepEqual(r.body.changed, []);
+  const rows = s.rpcs.find((x) => x.fn === "set_order_event_dates")!.args.p_rows;
+  assert.deepEqual(rows.map((x: any) => [x.order_number, x.ohq_event_status]), [["CM-EP-A", "cancelled"], ["CM-EP-B", "approved"], ["CM-EP-C", null]]);
+});
+
+test("note_changes stops starting writes after 90 seconds and still answers", async () => {
+  const orders = [1, 2, 3].map((i) => ssOrder(30 + i, "CM-EP-T" + i, "IN", note("2026-12-16", String(i)), [{ sku: "A", quantity: 1 }]));
+  let clock = 1_000_000;
+  const s = setup({ perms: ["manage_users"], orders, ohq: { "1": "2027-01-09", "2": "2027-01-09", "3": "2027-01-09" }, writes: true,
+    onPost: () => { clock += 95_000; } });   // the first write "takes" 95 s (e.g. waiting for ShipStation's rate limit)
+  const r = await call({ action: "note_changes", apply: true }, { ...s.deps, now: () => clock });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.results.map((x: any) => x.outcome), ["written", "time_limit", "time_limit"]);
+  assert.equal(s.posts.length, 1);
+});
+
+test("note_changes writes at most 10 orders per run", async () => {
+  const orders = Array.from({ length: 12 }, (_, i) => ssOrder(100 + i, "CM-EP-N" + i, "IN", note("2026-12-16", "9"), [{ sku: "A", quantity: 1 }]));
+  const s = setup({ perms: ["manage_users"], orders, ohq: { "9": "2027-01-09" }, writes: true });
+  const r = await call({ action: "note_changes", apply: true }, s.deps);
+  assert.equal(r.body.results.filter((x: any) => x.outcome === "written").length, 10);
+  assert.equal(r.body.results.filter((x: any) => x.outcome === "write_limit").length, 2);
 });

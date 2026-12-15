@@ -239,3 +239,24 @@ test("clears its own note when OHQ returns to the original date", async () => {
   assert.equal(w.store.get(1)!.advancedOptions?.customField1, "");
   assert.equal(w.store.get(1)!.advancedOptions?.customField2, "keep");
 });
+
+test("the client never waits for the rate limit past its deadline", async () => {
+  let t = 0;
+  const slept: number[] = [];
+  const sleep = async (ms: number) => { slept.push(ms); t += ms; };
+  // 429 asking to wait 60 s, with only 30 s left: fail fast instead of waiting
+  const busy = fakeFetch(() => jsonResponse(429, {}, { "X-Rate-Limit-Reset": "59" }));
+  const late = new ShipStationClient({ apiKey: "k", apiSecret: "s", fetch: busy.fetch, sleep, now: () => t, deadline: 30_000 });
+  await assert.rejects(late.getOrder(1), /rate limit/);
+  assert.deepEqual(slept, []);
+  assert.equal(busy.calls.length, 1);
+  // last call before the limit runs out: no slow-down wait when it would pass the deadline
+  const low = fakeFetch(() => jsonResponse(200, { orderId: 1 }, { "X-Rate-Limit-Remaining": "1", "X-Rate-Limit-Reset": "40" }));
+  const c = new ShipStationClient({ apiKey: "k", apiSecret: "s", fetch: low.fetch, sleep, now: () => t, deadline: 30_000 });
+  assert.equal((await c.getOrder(1)).orderId, 1);
+  assert.deepEqual(slept, []);
+  // with time to spare it still waits as before
+  const roomy = new ShipStationClient({ apiKey: "k", apiSecret: "s", fetch: low.fetch, sleep, now: () => t, deadline: 120_000 });
+  await roomy.getOrder(1);
+  assert.deepEqual(slept, [41_000]);
+});

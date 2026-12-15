@@ -701,6 +701,7 @@
         last_shipped_at: mv.length ? mv.map((m) => m.created_at).sort().pop() : null,
         progress: o.status === 'cancelled' ? 'cancelled' : shipped === 0 ? 'open' : allDone ? 'packed' : 'partly_packed',
         event_date_changed: !!(o.event_date && o.original_event_date && o.event_date !== o.original_event_date),
+        event_cancelled: ['cancelled', 'canceled'].includes(o.ohq_event_status || ''),
       };
     });
   }

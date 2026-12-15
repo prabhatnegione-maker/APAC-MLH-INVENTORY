@@ -7,6 +7,10 @@ export interface ShipStationClientOptions {
   fetch?: FetchLike;
   sleep?: (ms: number) => Promise<void>;
   maxRetries?: number;
+  /** Epoch ms. The client never waits for ShipStation's rate limit past this moment: it fails the call
+   *  instead (a 429 with nothing left to wait for), so a server function can answer before it is cut off. */
+  deadline?: number;
+  now?: () => number;
 }
 
 export interface ListOrdersParams {
@@ -60,6 +64,8 @@ export class ShipStationClient {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly maxRetries: number;
   private readonly auth: string;
+  private readonly deadline: number;
+  private readonly now: () => number;
 
   constructor(options: ShipStationClientOptions) {
     if (!options.apiKey || !options.apiSecret) throw new Error("ShipStation apiKey and apiSecret are required");
@@ -67,6 +73,8 @@ export class ShipStationClient {
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? defaultSleep;
     this.maxRetries = options.maxRetries ?? 3;
+    this.deadline = options.deadline ?? Infinity;
+    this.now = options.now ?? Date.now;
     this.auth = "Basic " + btoa(`${options.apiKey}:${options.apiSecret}`);
   }
 
@@ -104,14 +112,20 @@ export class ShipStationClient {
         body: body ? JSON.stringify(body) : undefined
       });
       if (res.status === 429 && attempt < this.maxRetries) {
-        await this.sleep(resetMs(res) ?? 60_000);
+        const wait = resetMs(res) ?? 60_000;
+        if (this.now() + wait > this.deadline) {
+          throw new ShipStationError("ShipStation is busy (rate limit). Try again in a minute.", 429, "");
+        }
+        await this.sleep(wait);
         continue;
       }
       const text = await res.text();
       if (!res.ok) throw new ShipStationError(`ShipStation ${method} ${path.split("?")[0]} failed with ${res.status}`, res.status, text);
       const remaining = Number(res.headers.get("X-Rate-Limit-Remaining"));
       if (Number.isFinite(remaining) && res.headers.has("X-Rate-Limit-Remaining") && remaining <= 2) {
-        await this.sleep(resetMs(res) ?? 60_000);
+        const wait = resetMs(res) ?? 60_000;
+        // Past the deadline there is no next call to slow down for, so don't wait.
+        if (this.now() + wait <= this.deadline) await this.sleep(wait);
       }
       return (text ? JSON.parse(text) : {}) as T;
     }

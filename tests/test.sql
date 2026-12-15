@@ -320,6 +320,10 @@ select order_number, shipstation_order_id, ohq_event_id, original_event_date, ev
   from order_summary where order_number like 'CM-EP-T%' order by order_number;                          -- T1 changed, T2 not
 select set_order_event_dates('[{"order_number":"CM-EP-T1","event_date":"2026-12-16"}]');                -- date moved back: keeps the rest
 select event_date_changed, ohq_event_id from order_summary where order_number = 'CM-EP-T1';             -- f, 16020
+select set_order_event_dates('[{"order_number":"CM-EP-T2","event_date":"2026-12-20","ohq_event_status":" Cancelled "}]');  -- status stored lower-case
+select event_cancelled, ohq_event_status from order_summary where order_number = 'CM-EP-T2';            -- t, cancelled
+select set_order_event_dates('[{"order_number":"CM-EP-T2","event_date":"2026-12-20","ohq_event_status":"<script>"}]');      -- odd status: stored as null, no error
+select event_cancelled, ohq_event_status is null as status_cleared from order_summary where order_number = 'CM-EP-T2';  -- f, t
 select set_order_event_dates('[{"order_number":"CM-EP-T1","ohq_event_id":"abc"}]');                     -- expect error: not an OHQ id
 select set_order_event_dates('[{"order_number":"CM-EP-T1","event_date":"next week"}]');                 -- expect error: bad date
 set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';

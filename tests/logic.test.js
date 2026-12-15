@@ -204,6 +204,11 @@ assert.ok(!L.PERMISSIONS.some((p) => p[0] === 'manage_items'));
   assert.deepStrictEqual(L.orderSummaries(ev).map((x) => x.event_date_changed), [true, false]);
   ev.orders[0].event_date = null;
   assert.strictEqual(L.orderSummaries(ev)[0].event_date_changed, false);
+  // a cancelled event in OHQ is flagged (either spelling); other statuses aren't
+  ev.orders[0].ohq_event_status = 'cancelled'; ev.orders[1].ohq_event_status = 'approved';
+  assert.deepStrictEqual(L.orderSummaries(ev).map((x) => x.event_cancelled), [true, false]);
+  ev.orders[1].ohq_event_status = 'canceled';
+  assert.strictEqual(L.orderSummaries(ev)[1].event_cancelled, true);
 }
 // sample data is consistent
 const demo = L.sampleState('demo');

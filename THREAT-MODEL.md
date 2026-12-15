@@ -111,7 +111,7 @@ handle live data.
   - I15 `import` and `check_dates` need `ship`, `note_changes` needs `manage_users`, checked with the caller's own token. Enforced: `supabase/functions/shipstation-sync/handler.ts` `handle` (`has_perm`).
   - I16 Database writes go through `import_orders` and `set_order_event_dates` as the caller (no service-role key in this function). Enforced: `supabase/functions/shipstation-sync/index.ts`, `supabase/schema.sql` `set_order_event_dates`.
   - I17 The ShipStation key lives only in Supabase secrets and is never returned. Enforced: `supabase/functions/shipstation-sync/index.ts`.
-  - I18 ShipStation is changed only by `note_changes` with `apply: true`, when `SHIPSTATION_ALLOW_WRITES=true`, only on open `CM-EP-` orders, only one custom field per order, and never over text the function didn't write. Enforced: `handler.ts` `handle`, `_shared/shipstation-ohq/sync.ts` `syncEventDates`, `custom-fields.ts` `planCustomFieldWrite`.
+  - I18 ShipStation is changed only by `note_changes` with `apply: true`, when `SHIPSTATION_ALLOW_WRITES=true`, only on open `CM-EP-` orders, only one custom field per order, never over text the function didn't write, and at most 10 orders per run. Enforced: `handler.ts` `handle`, `_shared/shipstation-ohq/sync.ts` `syncEventDates`, `custom-fields.ts` `planCustomFieldWrite`.
 - sinks: ShipStation `POST /orders/createorder`, `import_orders`, `set_order_event_dates`
 
 ### S5 Browser app

@@ -187,11 +187,13 @@ secret, so the key never reaches the browser.
 - **Event dates (Hack Day packs):** Zoho writes each Hack Day event pack order's internal note as
   `Original Event Date: 2026-12-16 - https://organize.mlh.com/events/16020-…`. The function reads that date
   and the OHQ event id, asks OHQ's public read-only endpoint (`https://organize.mlh.com/api/v2/events/<id>`,
-  no login) for the event's current start date, and stores both on the order
-  (`original_event_date`, `event_date`, `ohq_event_id`, `event_checked_at`) through `set_order_event_dates`.
-  Orders show **Event *date*** under the order date, a **Moved** badge with the old date when they differ, an
-  **Event moved** filter, and an **Open in OHQ** link in the order. OHQ only returns approved or cancelled
-  events; others show "Event date not in OHQ".
+  no login) for the event's current start date and status, and stores them on the order
+  (`original_event_date`, `event_date`, `ohq_event_status`, `ohq_event_id`, `event_checked_at`) through
+  `set_order_event_dates`. Orders show **Event *date*** under the order date, a **Moved** badge with the old
+  date when they differ, a red **Event cancelled** badge when OHQ says the event is cancelled (the order
+  itself also warns to check with the event team before packing), an **Event moved or cancelled** filter, and
+  an **Open in OHQ** link in the order. OHQ only returns approved or cancelled events; others show "Event date
+  not in OHQ". Date and status are replaced on every check, so an event that is un-cancelled clears the badge.
 - **Only re-check event dates**: asks OHQ again for open orders that already have an OHQ event, without
   calling ShipStation.
 - **Event-date notes for ShipStation (admins):** a dry run lists the open Hack Day pack orders (`CM-EP-…`)
@@ -199,8 +201,12 @@ secret, so the key never reaches the browser.
   2026 by organizer* ("on" is the day the change was noticed). **Write to ShipStation** then puts it in the
   first empty custom field (1, then 2, then 3). It never replaces other text: if all three are used it writes
   nothing and says so. It re-reads each order first and skips any that shipped, updates its own note in place
-  when the date moves again, removes only its own note if the date moves back, and writes at most 25 orders
-  per run. Writing is **off** until the Supabase secret `SHIPSTATION_ALLOW_WRITES` is `true`.
+  when the date moves again, and removes only its own note if the date moves back. It writes at most **10
+  orders per run** and starts no new write after 90 seconds, and the ShipStation client never waits for the
+  rate limit past 120 seconds: Supabase ends a request after 150 seconds without an answer, and ShipStation's
+  limit (40 calls a minute per key, shared with Zoho's hourly import) can ask for a 60-second pause. Orders
+  left over show as **Next run**; run it again for them. Writing is **off** until the Supabase secret
+  `SHIPSTATION_ALLOW_WRITES` is `true`.
   ShipStation's API updates an order by re-sending all of it, so the function sends back exactly what it just
   read with one custom field changed.
   *(Decision 2026-12-15: the product owner asked for this; it is the one exception to "nothing is written back
@@ -289,7 +295,7 @@ short-lived signed links.
 | `009_item_permissions` | item code editable; `manage_items` split into add / edit / archive; admins always have everything |
 | `010_one_category_field` | Partner swag category added, "Consumables" shown as Other consumables, kind no longer required or checked |
 | `011_audit_fixes` | editing a user keeps them deactivated; deleting orders is admin-only (security audit 2026-12-14) |
-| `012_order_event_dates` | ShipStation order id, OHQ event id and event dates on orders; `order_summary.event_date_changed`; `set_order_event_dates` (**not applied yet**: apply before deploying the app change) |
+| `012_order_event_dates` | ShipStation order id, OHQ event id, event dates and OHQ event status on orders; `order_summary.event_date_changed` and `event_cancelled`; `set_order_event_dates` |
 
 All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).

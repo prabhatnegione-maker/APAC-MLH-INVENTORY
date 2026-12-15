@@ -11,7 +11,7 @@ const noSession = { auth: { persistSession: false, autoRefreshToken: false } };
 Deno.serve((req) =>
   handle(req, {
     callerClient: (authHeader) => createClient(url, anonKey, { ...noSession, global: { headers: { Authorization: authHeader } } }),
-    shipstation: () => (apiKey && apiSecret ? new ShipStationClient({ apiKey, apiSecret }) : null),
+    shipstation: (deadline) => (apiKey && apiSecret ? new ShipStationClient({ apiKey, apiSecret, deadline }) : null),
     ohq: () => new OhqClient(),
     writesAllowed: Deno.env.get("SHIPSTATION_ALLOW_WRITES") === "true",
   })
