@@ -61,6 +61,7 @@ rather than on screen by default.
 | Code | GitHub `prabhatnegione-maker/APAC-MLH-INVENTORY`, branch `main` | The older repo `MLH-APAC-Inventory` is **not** used. |
 | Database, logins, photos | Supabase project `warehouse-inventory` (ref `jycrhomjigeyyhfwrklx`, region ap-south-1 / Mumbai) | Free plan. |
 | Server function | Supabase Edge Function `admin-users` | Creates logins, resets passwords, deactivates users (uses the secret service key server-side only). |
+| Server function | Supabase Edge Function `shipstation-sync` | Pulls orders from ShipStation, checks Hack Day event dates in OHQ, and (admins, when enabled) notes moved dates in ShipStation. Secrets: `SHIPSTATION_API_KEY`, `SHIPSTATION_API_SECRET`, optional `SHIPSTATION_ALLOW_WRITES=true`. Deploy: `supabase functions deploy shipstation-sync`. |
 | Settings | `js/config.js` | Supabase URL + **publishable** key (safe to be public), company name, logo. |
 
 - The **publishable/anon key** in `js/config.js` is meant to be public. Security comes from the database
@@ -90,6 +91,8 @@ supabase/schema.sql           the complete database for a FRESH install
 supabase/migrations/NNN_*.sql upgrades for an existing database (run in order)
 supabase/seed_products.sql    the global product list (303 SKUs, apparel removed)
 supabase/functions/admin-users  edge function for user management
+supabase/functions/shipstation-sync  edge function: ShipStation API import, OHQ event dates, custom-field notes
+supabase/functions/_shared/shipstation-ohq  ShipStation + OHQ code shared by the function and the tests
 tests/                        automated checks (see section 8)
 docs/                         this handbook and the change log
 ```
@@ -171,6 +174,46 @@ never set up are "dormant". Items and products are linked by SKU.
 Permissions: anyone with **Packing & shipping** can import orders, match SKUs and cancel/reopen.
 Deleting orders needs **Remove products** (admins).
 
+### Sync from ShipStation (API) and event dates
+
+**Sync from ShipStation** on the Orders page (live mode, Packing & shipping) does the CSV import without a file.
+It calls the Supabase Edge Function `shipstation-sync`, which holds the ShipStation API key as a Supabase
+secret, so the key never reaches the browser.
+
+- **Import orders and check event dates**: pulls every ShipStation order that is *awaiting shipment* or
+  *on hold* (India only unless unticked) and passes them to the same `import_orders` function as a CSV
+  import, with the caller's identity. Everything in points 3 to 5 above applies: no duplicates, ship-to
+  details refreshed. Item lines without a SKU (such as digital gift cards) are left out and counted.
+- **Event dates (Hack Day packs):** Zoho writes each Hack Day event pack order's internal note as
+  `Original Event Date: 2026-12-16 - https://organize.mlh.com/events/16020-…`. The function reads that date
+  and the OHQ event id, asks OHQ's public read-only endpoint (`https://organize.mlh.com/api/v2/events/<id>`,
+  no login) for the event's current start date, and stores both on the order
+  (`original_event_date`, `event_date`, `ohq_event_id`, `event_checked_at`) through `set_order_event_dates`.
+  Orders show **Event *date*** under the order date, a **Moved** badge with the old date when they differ, an
+  **Event moved** filter, and an **Open in OHQ** link in the order. OHQ only returns approved or cancelled
+  events; others show "Event date not in OHQ".
+- **Only re-check event dates**: asks OHQ again for open orders that already have an OHQ event, without
+  calling ShipStation.
+- **Event-date notes for ShipStation (admins):** a dry run lists the open Hack Day pack orders (`CM-EP-…`)
+  whose date moved and the note each would get, for example *Event date updated to Sat, Jan 9, 2027 on Dec 15,
+  2026 by organizer* ("on" is the day the change was noticed). **Write to ShipStation** then puts it in the
+  first empty custom field (1, then 2, then 3). It never replaces other text: if all three are used it writes
+  nothing and says so. It re-reads each order first and skips any that shipped, updates its own note in place
+  when the date moves again, removes only its own note if the date moves back, and writes at most 25 orders
+  per run. Writing is **off** until the Supabase secret `SHIPSTATION_ALLOW_WRITES` is `true`.
+  ShipStation's API updates an order by re-sending all of it, so the function sends back exactly what it just
+  read with one custom field changed.
+  *(Decision 2026-12-15: the product owner asked for this; it is the one exception to "nothing is written back
+  to ShipStation" and stays admin-only and switched off by default.)*
+
+Before the first write: check ShipStation for automation rules, packing-slip templates or saved views that
+read Custom Fields 2 and 3, and try it on one order. A Zoho "recalculate" of an open pack order re-sends
+the order without custom fields, so the next write run adds the note again.
+
+Code: `supabase/functions/shipstation-sync/` (the function) and `supabase/functions/_shared/shipstation-ohq/`
+(ShipStation client, OHQ client, note parser, custom-field rules; plain TypeScript with `.ts` imports so
+Deno and the Node tests both run it).
+
 ## 6. Users and permissions
 
 Roles are presets; individual ticks can be changed per person on the Team page.
@@ -224,6 +267,7 @@ Functions the app calls (all `security definer`, `search_path = public`, permiss
 | `reverse_movement` | admin undo |
 | `add_product`, `remove_product`, `import_products` | product list |
 | `import_orders`, `match_sku`, `set_order_status`, `delete_order` | orders |
+| `set_order_event_dates` | event dates from OHQ, called by the `shipstation-sync` edge function (Packing & shipping) |
 | `set_user_access`, `set_user_active` | team management (plus the `admin-users` edge function) |
 
 Photos: the browser shrinks every photo to max 800 px and about 60 KB (JPEG) before upload
@@ -245,8 +289,9 @@ short-lived signed links.
 | `009_item_permissions` | item code editable; `manage_items` split into add / edit / archive; admins always have everything |
 | `010_one_category_field` | Partner swag category added, "Consumables" shown as Other consumables, kind no longer required or checked |
 | `011_audit_fixes` | editing a user keeps them deactivated; deleting orders is admin-only (security audit 2026-12-14) |
+| `012_order_event_dates` | ShipStation order id, OHQ event id and event dates on orders; `order_summary.event_date_changed`; `set_order_event_dates` (**not applied yet**: apply before deploying the app change) |
 
-All are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
+All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
 **Existing database:** run only the migrations it hasn't had, in order.
 
@@ -258,7 +303,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 70, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 73, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.
@@ -267,6 +312,8 @@ Always test on a local copy before touching the live database.
   (Known harmless difference: on live, the `items` columns are in a different order, so
   `stock_levels` lists them differently.)
 - `tests/admin-users.test.ts` — the edge function (run with bun / deno).
+- `node --test tests/shipstation-ohq.test.ts tests/shipstation-sync.test.ts` — the ShipStation / OHQ code and the
+  `shipstation-sync` function, against fake ShipStation, OHQ and database (Node 22.18+, or `bun test`).
 - Browser checks were done with Playwright against demo mode (open `index.html` with empty keys) at
   desktop and phone (390 px) sizes. `tests/fixtures/shipstation_sample.csv` is a sample export for
   trying the order import.
@@ -304,10 +351,10 @@ Always test on a local copy before touching the live database.
   Orders show the newest 1,000. Fine for now; add paging or date filters when volumes grow.
 - **Backups:** the free plan has no point-in-time restore. Export Inventory and History as CSV
   regularly, or move to a paid plan.
-- **ShipStation sync:** the safe path is a scheduled Supabase function with a **read-only** API key
-  (stored as a Supabase secret), pulling India orders every 15–30 minutes into the same
-  `import_orders` function. Nothing is ever written back to ShipStation. Needs the ShipStation
-  owner's approval and their rate limits.
+- **Scheduled ShipStation sync:** `shipstation-sync` runs when someone clicks it. It could also run on a
+  schedule (Supabase cron calling the function with a service account that has Packing & shipping), every
+  15–30 minutes. ShipStation's API keys can't be limited to read-only, so keep the write switch off unless
+  needed, and mind ShipStation's 40 requests per minute, shared with Zoho's own import.
 - **Phone app:** the site works on phones. Next easy step is making it installable ("Add to Home
   screen", a web app manifest). A real APK would wrap the same site (e.g. Capacitor / Trusted Web
   Activity).

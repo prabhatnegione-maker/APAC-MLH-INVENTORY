@@ -176,6 +176,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; }
 .seg button { border: 0; background: none; padding: 5px 12px; border-radius: 7px; cursor: pointer; color: var(--text-2); font-weight: 500; font-size: 13px; }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .check { display: inline-flex; gap: 6px; align-items: center; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.check[hidden] { display: none; }
 
 .field[hidden] { display: none; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }

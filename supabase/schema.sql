@@ -58,7 +58,13 @@ create table public.orders (
   created_at       timestamptz not null default now(),
   created_by_email text,
   updated_at       timestamptz,
-  updated_by_email text
+  updated_by_email text,
+  -- Filled in by the shipstation-sync server function (Hack Day pack orders only):
+  shipstation_order_id bigint,
+  ohq_event_id         text check (ohq_event_id ~ '^[0-9]+$'),   -- OHQ event the order is for
+  original_event_date  date,        -- event date the order was placed for (its internal note)
+  event_date           date,        -- the event's current start date in OHQ
+  event_checked_at     timestamptz  -- when OHQ was last asked
 );
 create unique index orders_number_unique on public.orders (lower(order_number));
 
@@ -812,7 +818,9 @@ select
     when coalesce(sh.packed, 0) = 0                then 'open'
     when coalesce(l.all_done, false)               then 'packed'
     else 'partly_packed'
-  end                                 as progress
+  end                                 as progress,
+  (o.event_date is not null and o.original_event_date is not null
+    and o.event_date <> o.original_event_date) as event_date_changed
 from public.orders o
 left join lateral (
   select count(*) as line_count, sum(s.quantity) as requested,
@@ -1005,6 +1013,58 @@ begin
   if not found then raise exception 'Order not found.'; end if;
 end $$;
 
+-- Event dates for Hack Day pack orders (ShipStation order numbers starting CM-EP-).
+-- The shipstation-sync server function reads each order's internal note ("Original Event Date: …
+-- - https://organize.mlh.com/events/<id>…") and asks OHQ for the event's current start date.
+-- p_rows has one object per order: {"order_number", "shipstation_order_id", "ohq_event_id",
+-- "original_event_date" (YYYY-MM-DD or null), "event_date" (YYYY-MM-DD or null)}.
+-- Only orders already imported are updated; unknown order numbers are counted and skipped.
+create function public.set_order_event_dates(p_rows jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_row     jsonb;
+  v_idx     bigint;
+  v_num     text;
+  v_event   text;
+  v_ss      text;
+  v_orig    date;
+  v_date    date;
+  v_updated integer := 0;
+  v_missing integer := 0;
+begin
+  perform public._require_perm('ship', 'You don''t have permission to update orders. Ask an admin.');
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array' then
+    raise exception 'Event dates must be a list.';
+  end if;
+  for v_row, v_idx in select value, ordinality from jsonb_array_elements(p_rows) with ordinality loop
+    v_num := btrim(coalesce(v_row ->> 'order_number', ''));
+    if v_num = '' then raise exception 'Row %: the order number is missing.', v_idx; end if;
+    v_event := nullif(btrim(coalesce(v_row ->> 'ohq_event_id', '')), '');
+    if v_event is not null and v_event !~ '^[0-9]+$' then
+      raise exception 'Row % (order %): "%" is not an OHQ event id.', v_idx, v_num, v_event;
+    end if;
+    v_ss := nullif(btrim(coalesce(v_row ->> 'shipstation_order_id', '')), '');
+    if v_ss is not null and v_ss !~ '^[0-9]+$' then
+      raise exception 'Row % (order %): "%" is not a ShipStation order id.', v_idx, v_num, v_ss;
+    end if;
+    begin
+      v_orig := nullif(btrim(coalesce(v_row ->> 'original_event_date', '')), '')::date;
+      v_date := nullif(btrim(coalesce(v_row ->> 'event_date', '')), '')::date;
+    exception when others then
+      raise exception 'Row % (order %): the event dates must be YYYY-MM-DD.', v_idx, v_num;
+    end;
+    update public.orders
+       set shipstation_order_id = coalesce(v_ss::bigint, shipstation_order_id),
+           ohq_event_id = coalesce(v_event, ohq_event_id),
+           original_event_date = coalesce(v_orig, original_event_date),
+           event_date = v_date,
+           event_checked_at = now()
+     where lower(order_number) = lower(v_num);
+    if found then v_updated := v_updated + 1; else v_missing := v_missing + 1; end if;
+  end loop;
+  return jsonb_build_object('updated', v_updated, 'not_found', v_missing);
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Security: only signed-in users; stock only changes through functions
 -- ---------------------------------------------------------------------
@@ -1061,6 +1121,7 @@ grant execute on function public.import_orders(jsonb) to authenticated;
 grant execute on function public.match_sku(text, text) to authenticated;
 grant execute on function public.set_order_status(uuid, text) to authenticated;
 grant execute on function public.delete_order(uuid) to authenticated;
+grant execute on function public.set_order_event_dates(jsonb) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- Item photos: private storage bucket (compressed JPEGs, max 200 KB)
