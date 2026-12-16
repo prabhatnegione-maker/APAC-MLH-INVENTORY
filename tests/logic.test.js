@@ -196,6 +196,20 @@ assert.deepStrictEqual(L.upgradePerms(['ship', 'manage_items']).sort(), ['add_it
 assert.deepStrictEqual(L.effectivePerms('admin', []).sort(), L.ROLE_PERMS.admin.slice().sort());
 assert.deepStrictEqual(L.effectivePerms('staff', ['add_items']), ['add_items']);
 assert.ok(!L.PERMISSIONS.some((p) => p[0] === 'manage_items'));
+// event dates from OHQ (Hack Day pack orders): "moved" only when both dates are known and differ
+{
+  const ev = L.sampleState('demo');
+  ev.orders[0].ohq_event_id = '16020'; ev.orders[0].original_event_date = '2026-12-16'; ev.orders[0].event_date = '2027-01-09';
+  ev.orders[1].ohq_event_id = '16021'; ev.orders[1].original_event_date = '2026-12-20'; ev.orders[1].event_date = '2026-12-20';
+  assert.deepStrictEqual(L.orderSummaries(ev).map((x) => x.event_date_changed), [true, false]);
+  ev.orders[0].event_date = null;
+  assert.strictEqual(L.orderSummaries(ev)[0].event_date_changed, false);
+  // a cancelled event in OHQ is flagged (either spelling); other statuses aren't
+  ev.orders[0].ohq_event_status = 'cancelled'; ev.orders[1].ohq_event_status = 'approved';
+  assert.deepStrictEqual(L.orderSummaries(ev).map((x) => x.event_cancelled), [true, false]);
+  ev.orders[1].ohq_event_status = 'canceled';
+  assert.strictEqual(L.orderSummaries(ev)[1].event_cancelled, true);
+}
 // sample data is consistent
 const demo = L.sampleState('demo');
 assert.ok(L.stockLevels(demo).every((i) => i.on_hand >= 0));

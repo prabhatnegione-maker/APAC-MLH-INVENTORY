@@ -24,6 +24,8 @@ handle live data.
 - P5 Admin (role `admin`, holds `manage_users`): trusted for everything, including users and permissions.
 - P6 ShipStation export / product-list CSV: data that a P4 imports; names, addresses and SKUs typed by third
   parties (event organisers, customers). Trusted for: nothing; treated as untrusted text.
+- P7 ShipStation API and OHQ responses read by `shipstation-sync`: the same third-party text as P6, plus
+  internal notes and event dates. Trusted for: nothing; treated as untrusted text.
 
 ## Assets
 - A1 Stock ledger (`movements`): the record of every unit in or out. Wrong or deleted entries mean lost goods
@@ -33,6 +35,7 @@ handle live data.
 - A4 Item, product and order records, including SKU matches that decide which stock an order consumes.
 - A5 Item photos (Storage bucket `item-photos`, private).
 - A6 Sessions of signed-in users (Supabase JWT in browser storage).
+- A7 The ShipStation API key (full access to MLH's ShipStation account) and the orders in ShipStation.
 
 ## Wanted
 - W1 A P1 or P2 reads or changes any data. Where: S1, S2, S3, S4. Why: the app is on the internet. (assumed)
@@ -43,6 +46,8 @@ handle live data.
   user's browser, or a session token is taken. Where: S5. (assumed)
 - W5 Ship-to personal data reaches someone without the `ship` permission. Where: S1, S2. (assumed)
 - W6 Takeover of an admin account. Where: S4, S5. (assumed)
+- W7 Someone without the right ticks pulls orders through `shipstation-sync`, or anyone but an admin changes an
+  order in ShipStation, or the ShipStation key leaves the server. Where: S6.
 
 ## Not wanted
 (None stated by the owners yet.)
@@ -97,6 +102,17 @@ handle live data.
   - I11 Every action first checks that the caller has `manage_users`, using the caller's own token. Enforced: `supabase/functions/admin-users/handler.ts` `handle` (`has_perm`).
   - I12 The service-role key is used only inside the function, never sent to a browser. Enforced: `supabase/functions/admin-users/index.ts`.
 - sinks: Auth user creation, password reset, ban/unban
+
+### S6 ShipStation sync Edge Function
+- paths: `supabase/functions/shipstation-sync/*.ts`, `supabase/functions/_shared/shipstation-ohq/*.ts`
+- reached by: P1, P2, P3, P4, P5; reads P7
+- input: JSON body (`action`, `countries`, `since`, `apply`) and the caller's bearer token; ShipStation and OHQ responses
+- invariants:
+  - I15 `import` and `check_dates` need `ship`, `note_changes` needs `manage_users`, checked with the caller's own token. Enforced: `supabase/functions/shipstation-sync/handler.ts` `handle` (`has_perm`).
+  - I16 Database writes go through `import_orders` and `set_order_event_dates` as the caller (no service-role key in this function). Enforced: `supabase/functions/shipstation-sync/index.ts`, `supabase/schema.sql` `set_order_event_dates`.
+  - I17 The ShipStation key lives only in Supabase secrets and is never returned. Enforced: `supabase/functions/shipstation-sync/index.ts`.
+  - I18 ShipStation is changed only by `note_changes` with `apply: true`, when `SHIPSTATION_ALLOW_WRITES=true`, only on open `CM-EP-` orders, only one custom field per order, never over text the function didn't write, and at most 10 orders per run. Enforced: `handler.ts` `handle`, `_shared/shipstation-ohq/sync.ts` `syncEventDates`, `custom-fields.ts` `planCustomFieldWrite`.
+- sinks: ShipStation `POST /orders/createorder`, `import_orders`, `set_order_event_dates`
 
 ### S5 Browser app
 - paths: `index.html`, `js/*.js`, `css/*.css`

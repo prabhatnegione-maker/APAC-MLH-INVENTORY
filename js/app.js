@@ -1186,6 +1186,16 @@
     toast('Address copied');
   }
   const orderLink = (id, num) => `<a href="#" class="name-link mono" data-open-order="${esc(id)}">${esc(num)}</a>`;
+  const OHQ_EVENT_URL = (id) => `https://organize.mlh.com/events/${encodeURIComponent(id)}`;
+  // Hack Day pack orders: the event date from OHQ, whether it moved since the order was placed,
+  // and whether the event has been cancelled in OHQ (so nobody packs for an event that is off).
+  const CANCELLED_BADGE = '<span class="badge out">Event cancelled</span>';
+  const eventAttention = (o) => o.event_date_changed || o.event_cancelled;
+  const eventDateLine = (o) => {
+    if (!o.ohq_event_id) return '';
+    if (!o.event_date) return `<div class="sub-line">${o.event_cancelled ? CANCELLED_BADGE : 'Event date not in OHQ'}</div>`;
+    return `<div class="sub-line">Event ${fmtDay(o.event_date)}${o.event_cancelled ? ` ${CANCELLED_BADGE}` : ''}${o.event_date_changed ? ` <span class="badge low">Moved</span> <span>was ${fmtDay(o.original_event_date)}</span>` : ''}</div>`;
+  };
 
   async function viewOrders(view, params, isStale) {
     const [orders, addrs] = await Promise.all([store.listOrders(), can('ship') ? store.listOrderAddresses(null) : Promise.resolve([])]);
@@ -1193,18 +1203,19 @@
     const addrBy = new Map(addrs.map((a) => [a.order_id, a]));
     const canShip = can('ship'), admin = can('manage_users'); // deleting orders is admin-only
     const canSelect = canShip || admin;
-    const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all'].includes(params.get('show')) ? params.get('show') : 'topack' };
+    const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all', 'moved'].includes(params.get('show')) ? params.get('show') : 'topack' };
     const isOpen = (o) => o.progress === 'open' || o.progress === 'partly_packed';
     const toPack = orders.filter(isOpen).length;
+    const moved = orders.filter((o) => isOpen(o) && eventAttention(o)).length;
     const byId = new Map(orders.map((o) => [o.id, o]));
     const selected = new Set();
     let shown = [];
     view.innerHTML = pageHead('Orders', 'Orders imported from ShipStation. Pack against an order to record exactly which stock went to it.',
-      canShip ? `<button class="btn primary" id="imp">${ICON.upload}Import orders</button>` : '') + `
+      canShip ? `${store.mode === 'live' ? `<button class="btn" id="ss-sync">${ICON.download}Sync from ShipStation</button>` : ''}<button class="btn primary" id="imp">${ICON.upload}Import orders</button>` : '') + `
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search order, event, name or city…"></div>
-          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button></div>
+          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button>${moved ? `<button data-v="moved">Event moved or cancelled (${fmtN(moved)})</button>` : ''}</div>
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
         </div>
         ${canSelect ? `<div class="bulk-bar" id="bulk" hidden>
@@ -1244,6 +1255,7 @@
         if (f.show === 'topack' && !isOpen(o)) return false;
         if (f.show === 'packed' && o.progress !== 'packed') return false;
         if (f.show === 'cancelled' && o.progress !== 'cancelled') return false;
+        if (f.show === 'moved' && !(isOpen(o) && eventAttention(o))) return false;
         const a = addrBy.get(o.id) || {};
         const hay = [o.order_number, o.event, o.country, a.name, a.city, a.postal_code].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
@@ -1256,7 +1268,7 @@
         <tr class="clickable" data-order="${esc(o.id)}">
           ${canSelect ? `<td class="cb"><input type="checkbox" class="row-cb" data-id="${esc(o.id)}" ${selected.has(o.id) ? 'checked' : ''} aria-label="Select ${esc(o.order_number)}"></td>` : ''}
           <td><div class="main-line">${orderLink(o.id, o.order_number)}</div><div class="sub-line">${fmtN(o.line_count)} item${o.line_count === 1 ? '' : 's'}${o.unmatched_lines ? ` · <span class="bad">${fmtN(o.unmatched_lines)} to match</span>` : ''}</div></td>
-          <td>${o.order_date ? fmtDay(o.order_date) : '—'}</td>
+          <td>${o.order_date ? fmtDay(o.order_date) : '—'}${eventDateLine(o)}</td>
           <td class="wrap"><div>${esc(o.event || (addrBy.get(o.id) || {}).name || '—')}</div>${addrBy.get(o.id) ? `<div class="sub-line">${esc([o.event ? addrBy.get(o.id).name : '', addrBy.get(o.id).city].filter(Boolean).join(' · '))}</div>` : ''}</td>
           <td class="num">${fmtN(o.shipped)} <span class="sub-line" style="display:inline">/ ${fmtN(o.requested)}</span></td>
           <td>${progressBadge(o)}</td></tr>`).join('') + (orders.length > 500 && shown.length === 500 ? `<tr><td colspan="${cols}"><div class="empty">Showing the first 500. Search to narrow down.</div></td></tr>` : '')
@@ -1269,6 +1281,7 @@
     $('#q').oninput = (e) => { f.q = e.target.value; draw(); };
     $$('#show button').forEach((b) => (b.onclick = () => { f.show = b.dataset.v; draw(); }));
     if ($('#imp')) $('#imp').onclick = openOrderImport;
+    if ($('#ss-sync')) $('#ss-sync').onclick = openShipStationSync;
     if (canSelect) {
       $('#sel-head').onchange = (e) => toggleAll(e.target.checked);
       $('#sel-all').onchange = (e) => toggleAll(e.target.checked);
@@ -1372,6 +1385,71 @@
     });
   }
 
+  // Pull open orders straight from ShipStation (server function) and check Hack Day event dates in OHQ.
+  function openShipStationSync() {
+    const admin = can('manage_users');
+    openModal({
+      title: 'Sync from ShipStation', submitLabel: 'Sync',
+      body: `<p class="setup-note">Brings in orders that are awaiting shipment or on hold in ShipStation, the same way as a CSV import:
+        orders already here aren't duplicated, and ship-to details are refreshed. For Hack Day event packs, the event date
+        the order was placed for (from its internal note) is compared with the event's current date in OHQ.</p>
+        <div class="field"><label for="ss-what">What to do</label><select class="select" id="ss-what" name="what">
+          <option value="import">Import orders and check event dates</option>
+          <option value="check_dates">Only re-check event dates</option>
+          ${admin ? '<option value="note_changes">Preview event-date notes for ShipStation (admins)</option>' : ''}
+        </select></div>
+        <label class="check" id="ss-india-row"><input type="checkbox" id="ss-india" name="india" checked> India only</label>`,
+      onMount: (m) => {
+        const what = $('#ss-what', m);
+        what.onchange = () => ($('#ss-india-row', m).hidden = what.value !== 'import');
+      },
+      onSubmit: async (fd) => {
+        const what = fd.get('what');
+        if (what === 'note_changes') {
+          const r = await store.shipstation({ action: 'note_changes' });
+          setTimeout(() => openDateNotes(r), 0);
+          return;
+        }
+        if (what === 'check_dates') {
+          const r = await store.shipstation({ action: 'check_dates' });
+          const off = (r.cancelled || []).length;
+          toast(`Checked ${fmtN(r.checked)} event${r.checked === 1 ? '' : 's'} in OHQ: ${r.changed.length ? `${fmtN(r.changed.length)} moved` : 'none moved'}${off ? `, ${fmtN(off)} cancelled` : ''}${r.failed ? `, ${fmtN(r.failed)} couldn't be checked` : ''}.`);
+        } else {
+          const r = await store.shipstation({ action: 'import', countries: fd.get('india') ? ['IN'] : [] });
+          const movedNow = r.event_dates.changed.length, offNow = (r.event_dates.cancelled || []).length;
+          toast(`${r.added ? `Imported ${fmtN(r.added)} new order${r.added === 1 ? '' : 's'}` : 'No new orders'}${r.skipped ? `, ${fmtN(r.skipped)} already here` : ''}.`
+            + `${r.event_dates.checked ? ` Event dates checked for ${fmtN(r.event_dates.checked)}${movedNow || offNow ? `: ${[movedNow ? `${fmtN(movedNow)} moved` : '', offNow ? `${fmtN(offNow)} cancelled` : ''].filter(Boolean).join(', ')}` : ''}.` : ''}`
+            + `${r.lines_without_sku ? ` ${fmtN(r.lines_without_sku)} item line${r.lines_without_sku === 1 ? '' : 's'} had no SKU and were left out.` : ''}`);
+        }
+        if (parseHash().path === 'orders') refresh(); else location.hash = '#/orders';
+      },
+    });
+  }
+
+  // Admins: which ShipStation orders would get an "Event date updated to …" note, then write them.
+  function openDateNotes(r) {
+    const LABEL = { would_write: 'Will add note', would_clear: 'Will remove our note', written: 'Note added', cleared: 'Note removed',
+      blocked: 'All 3 custom fields in use', not_editable: 'No longer open', write_limit: 'Next run', time_limit: 'Next run', failed: 'Failed' };
+    const field = (f) => (f ? `Custom Field ${f.slice(-1)}` : '');
+    const pending = r.results.filter((x) => x.outcome === 'would_write' || x.outcome === 'would_clear').length;
+    openModal({
+      title: r.apply ? 'Event-date notes written' : 'Event-date notes for ShipStation', submitLabel: r.apply || !pending ? 'Done' : `Write ${fmtN(pending)} to ShipStation`,
+      body: `<p class="setup-note">${r.apply ? 'ShipStation was updated as below.' : `Of ${fmtN(r.open_pack_orders)} open Hack Day pack orders, these need a note. Nothing has been written yet.`}
+        The note goes in the first empty custom field (1, then 2, then 3) and never replaces other text.</p>
+        ${r.results.length ? `<div class="card"><ul class="list">${r.results.map((x) => `
+          <li><div class="grow"><div class="title mono" style="font-weight:500">${esc(x.order_number)}</div>
+            <div class="sub">${x.original_event_date ? `${fmtDay(x.original_event_date)} → ` : ''}${x.event_date ? fmtDay(x.event_date) : '—'}${x.value ? ` · ${esc(field(x.field))}: “${esc(x.value)}”` : ''}${x.detail && x.outcome === 'failed' ? ` · ${esc(x.detail)}` : ''}</div></div>
+            <div><span class="badge ${x.outcome === 'failed' || x.outcome === 'blocked' ? 'out' : x.outcome.startsWith('would') ? 'low' : 'ok'}">${esc(LABEL[x.outcome] || x.outcome)}</span></div></li>`).join('')}</ul></div>`
+          : '<div class="empty card">No open Hack Day pack order needs a note.</div>'}
+        ${r.results.some((x) => x.outcome === 'write_limit' || x.outcome === 'time_limit') ? '<p class="setup-note">ShipStation is updated a few orders at a time (it allows 40 requests a minute, shared with Zoho). Run it again for the ones marked “Next run”.</p>' : ''}`,
+      onSubmit: async () => {
+        if (r.apply || !pending) return;
+        const done = await store.shipstation({ action: 'note_changes', apply: true });
+        setTimeout(() => openDateNotes(done), 0);
+      },
+    });
+  }
+
   // Order details: what was asked for vs. what was packed, and the stock entries behind it.
   async function openOrder(id) {
     let data;
@@ -1400,6 +1478,8 @@
         <button class="icon-btn" data-close aria-label="Close">${ICON.x}</button>
       </div>
       <div class="drawer-body">
+        ${o.ohq_event_id ? `<div class="setup-note" style="font-size:13px">${o.event_cancelled ? `${CANCELLED_BADGE} <b>This event is cancelled in OHQ.</b> Check with the event team before packing. ` : ''}<b>Event date:</b> ${o.event_date ? fmtDay(o.event_date) : 'not in OHQ'}${o.event_date_changed ? ` <span class="badge low">Moved</span> The order was placed for ${fmtDay(o.original_event_date)}.` : o.original_event_date && o.event_date ? ' (unchanged since the order was placed)' : ''}
+          · <a href="${OHQ_EVENT_URL(o.ohq_event_id)}" target="_blank" rel="noopener">Open in OHQ</a>${o.event_checked_at ? ` · checked ${fmtDate(o.event_checked_at)}` : ''}</div>` : ''}
         ${shipToBlock(address, o) || (canShip ? '<div class="setup-note" style="font-size:13px">No ship-to details for this order. Upload the ShipStation file again on the Orders page to add them.</div>' : '')}
         <div class="big-stock"><span class="n">${fmtN(o.shipped)}</span><span style="color:var(--text-3)">of ${fmtN(o.requested)} units packed</span><span style="margin-left:auto">${progressBadge(o)}</span></div>
         <div class="row-actions">

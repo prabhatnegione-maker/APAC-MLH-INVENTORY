@@ -124,6 +124,7 @@
     async matchSku(ext, our) { L.matchSku(this.state, ext, our, this.ctx); this._save(); }
     async setOrderStatus(id, status) { const r = L.setOrderStatus(this.state, id, status, this.ctx); this._save(); return r; }
     async deleteOrder(id) { L.deleteOrder(this.state, id, this.ctx); this._save(); }
+    async shipstation() { throw new Error('ShipStation sync needs the live database. In demo mode, import a CSV instead.'); }
     // Photos (demo keeps a small copy in this browser)
     async setItemPhoto(itemId, file) {
       const item = this.state.items.find((i) => i.id === itemId); if (!item) throw new Error('Item not found.');
@@ -371,6 +372,18 @@
     async matchSku(ext, our) { check(await this.sb.rpc('match_sku', { p_external_sku: ext, p_our_sku: our || null })); }
     async setOrderStatus(id, status) { return check(await this.sb.rpc('set_order_status', { p_order_id: id, p_status: status })); }
     async deleteOrder(id) { check(await this.sb.rpc('delete_order', { p_order_id: id })); }
+    // ShipStation API import and OHQ event dates, through the shipstation-sync server function
+    // (the ShipStation key is a Supabase secret and never reaches the browser).
+    async shipstation(body) {
+      const { data, error } = await this.sb.functions.invoke('shipstation-sync', { body });
+      if (error) {
+        let msg = error.message;
+        try { const b = await error.context.json(); if (b && b.error) msg = b.error; } catch (e) { /* keep generic message */ }
+        throw new Error(msg);
+      }
+      if (data && data.error) throw new Error(data.error);
+      return data;
+    }
     async listProducts() {
       return check(await this.sb.from('products').select('*').order('name').limit(5000));
     }

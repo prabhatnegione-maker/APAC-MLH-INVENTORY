@@ -306,3 +306,27 @@ set request.jwt.claims = '{"email":"admin@example.com"}';
 select delete_order((select id from orders where order_number='DEL-1'));                          -- admin can
 select count(*) as del1_gone from orders where order_number='DEL-1';
 reset role;
+
+-- ---------- 012: event dates from OHQ (set by the shipstation-sync server function) ----------
+\echo '--- order event dates'
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select import_orders('[{"order_number":"CM-EP-T1","sku":"PR-STK","quantity":1},{"order_number":"CM-EP-T2","sku":"PR-STK","quantity":1}]');
+select set_order_event_dates('[{"order_number":"cm-ep-t1","shipstation_order_id":"583840101","ohq_event_id":"16020","original_event_date":"2026-12-16","event_date":"2027-01-09"},
+                               {"order_number":"CM-EP-T2","ohq_event_id":"16021","original_event_date":"2026-12-20","event_date":"2026-12-20"},
+                               {"order_number":"CM-EP-NOPE","event_date":"2027-01-01"}]');                      -- updated 2, not_found 1
+select order_number, shipstation_order_id, ohq_event_id, original_event_date, event_date, event_date_changed, event_checked_at is not null as checked
+  from order_summary where order_number like 'CM-EP-T%' order by order_number;                          -- T1 changed, T2 not
+select set_order_event_dates('[{"order_number":"CM-EP-T1","event_date":"2026-12-16"}]');                -- date moved back: keeps the rest
+select event_date_changed, ohq_event_id from order_summary where order_number = 'CM-EP-T1';             -- f, 16020
+select set_order_event_dates('[{"order_number":"CM-EP-T2","event_date":"2026-12-20","ohq_event_status":" Cancelled "}]');  -- status stored lower-case
+select event_cancelled, ohq_event_status from order_summary where order_number = 'CM-EP-T2';            -- t, cancelled
+select set_order_event_dates('[{"order_number":"CM-EP-T2","event_date":"2026-12-20","ohq_event_status":"<script>"}]');      -- odd status: stored as null, no error
+select event_cancelled, ohq_event_status is null as status_cleared from order_summary where order_number = 'CM-EP-T2';  -- f, t
+select set_order_event_dates('[{"order_number":"CM-EP-T1","ohq_event_id":"abc"}]');                     -- expect error: not an OHQ id
+select set_order_event_dates('[{"order_number":"CM-EP-T1","event_date":"next week"}]');                 -- expect error: bad date
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+select set_order_event_dates('[{"order_number":"CM-EP-T1","event_date":"2027-02-01"}]');                -- expect error: viewer can't
+reset role;
