@@ -3,6 +3,8 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-12-16
+- **Dashboard number cards are clickable**: Items tracked, Units in stock, Low stock and Out of stock open
+  Inventory with the matching filter (new *Has stock on hand* filter for Units in stock).
 - **Disposable view-only links** (migration `013_view_links`). Admins create a link on the Team page and copy
   it; the first browser to open it can look around everything (including ship-to addresses, but not the team
   list or photos) without an account and can't change anything. It works once and expires 1 hour after it

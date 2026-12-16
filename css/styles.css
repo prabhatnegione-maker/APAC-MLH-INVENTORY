@@ -534,3 +534,10 @@ html[data-theme="dark"] img.thumb, html[data-theme="dark"] .photo-box img { back
   .kpi-value { font-size: 22px; }
 }
 
+
+/* Dashboard number cards open the matching Inventory view */
+a.kpi-link { display: block; color: inherit; text-decoration: none; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+a.kpi-link:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+a.kpi-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a.kpi-link .kpi-sub::after { content: ' →'; opacity: 0; transition: opacity .12s ease; }
+a.kpi-link:hover .kpi-sub::after, a.kpi-link:focus-visible .kpi-sub::after { opacity: 1; }

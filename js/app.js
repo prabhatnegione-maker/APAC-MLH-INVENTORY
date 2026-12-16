@@ -349,10 +349,10 @@
 
     view.innerHTML = pageHead('Dashboard', 'Overview of stock across the warehouse', actions) + `
       <div class="grid kpis">
-        <div class="card kpi"><div class="kpi-label">Items tracked</div><div class="kpi-value">${fmtN(active.length)}</div><div class="kpi-sub">across ${cats.filter((c) => c.items).length} categories</div></div>
-        <div class="card kpi"><div class="kpi-label">Units in stock</div><div class="kpi-value">${fmtN(units)}</div><div class="kpi-sub">all items combined</div></div>
-        <div class="card kpi ${low.length ? 'warn' : ''}"><div class="kpi-label">Low stock</div><div class="kpi-value">${fmtN(low.length)}</div><div class="kpi-sub">at or below reorder level</div></div>
-        <div class="card kpi ${out.length ? 'bad' : ''}"><div class="kpi-label">Out of stock</div><div class="kpi-value">${fmtN(out.length)}</div><div class="kpi-sub">items at zero</div></div>
+        <a class="card kpi kpi-link" href="#/inventory" title="See all items"><div class="kpi-label">Items tracked</div><div class="kpi-value">${fmtN(active.length)}</div><div class="kpi-sub">across ${cats.filter((c) => c.items).length} categories</div></a>
+        <a class="card kpi kpi-link" href="#/inventory?status=instock" title="See items with stock on hand"><div class="kpi-label">Units in stock</div><div class="kpi-value">${fmtN(units)}</div><div class="kpi-sub">all items combined</div></a>
+        <a class="card kpi kpi-link ${low.length ? 'warn' : ''}" href="#/inventory?status=low" title="See low-stock items"><div class="kpi-label">Low stock</div><div class="kpi-value">${fmtN(low.length)}</div><div class="kpi-sub">at or below reorder level</div></a>
+        <a class="card kpi kpi-link ${out.length ? 'bad' : ''}" href="#/inventory?status=out" title="See out-of-stock items"><div class="kpi-label">Out of stock</div><div class="kpi-value">${fmtN(out.length)}</div><div class="kpi-sub">items at zero</div></a>
       </div>
       <div class="card today-strip"><span>Today</span>
         <span><b>${fmtN(orders)}</b> orders packed</span>
@@ -410,6 +410,7 @@
           <select class="select" id="status">
             <option value="">All statuses</option><option value="attention">Needs attention</option>
             <option value="low">Low stock</option><option value="out">Out of stock</option><option value="ok">In stock</option>
+            <option value="instock">Has stock on hand</option>
             <option value="away">Out at events</option>
           </select>
           <label class="check"><input type="checkbox" id="arch"> Show archived</label>
@@ -432,6 +433,7 @@
         if (f.status === 'attention' && (i.status === 'ok' || !i.is_active)) return false;
         if (['low', 'out', 'ok'].includes(f.status) && i.status !== f.status) return false;
         if (f.status === 'away' && !(i.out_at_events > 0)) return false;
+        if (f.status === 'instock' && !(i.on_hand > 0)) return false;
         const hay = [i.name, i.sku, i.model_number, i.notes, catLabel(i.category)].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
       });

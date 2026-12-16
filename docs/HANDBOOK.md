@@ -29,7 +29,7 @@ rather than on screen by default.
 
 | Screen | What it shows |
 |---|---|
-| Dashboard | Stock totals, low / out of stock, today's totals, categories, **pending orders** (imported orders not yet fully packed, oldest first, with a *Pack all* button), items needing attention, event supplies out at events. No activity feed: that lives on History. |
+| Dashboard | Stock totals, low / out of stock (the four number cards open Inventory filtered to match: all items, *Has stock on hand*, *Low stock*, *Out of stock*), today's totals, categories, **pending orders** (imported orders not yet fully packed, oldest first, with a *Pack all* button), items needing attention, event supplies out at events. No activity feed: that lives on History. |
 | Inventory | Every item with stock on hand. Clicking an item opens its panel: photo, stock, actions, physical count. Its **stock history is hidden behind a Show history button** and only loaded when pressed (latest 50 entries; the History page has everything). |
 | Products | Set-up products, filterable by category (`?cat=` in the link; hidden on Dormant, which have no category yet); admins can switch to dormant ones. |
 | Orders | Imported ShipStation orders (search by order, event, recipient name or city), tick boxes for bulk Pack / Delete, order details with the **Ship to** block. |
