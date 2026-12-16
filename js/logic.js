@@ -834,7 +834,23 @@
     return state;
   }
 
+  // ---------- shipping deadline (same rule as the Slack alert in supabase/functions/_shared/shipstation-ohq/alerts.ts)
+  // An order should ship at least `leadDays` days before its event; it needs shipping once today is on or
+  // after that date and it isn't fully packed. Dates are YYYY-MM-DD.
+  const DEFAULT_SHIP_LEAD_DAYS = 10;
+  function shipByDate(eventDate, leadDays = DEFAULT_SHIP_LEAD_DAYS) {
+    if (!eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return null;
+    const t = Date.UTC(+eventDate.slice(0, 4), +eventDate.slice(5, 7) - 1, +eventDate.slice(8, 10)) - leadDays * 86400000;
+    return new Date(t).toISOString().slice(0, 10);
+  }
+  function needsShipping(o, today, leadDays = DEFAULT_SHIP_LEAD_DAYS) {
+    if (!o || o.status !== 'open' || !(o.progress === 'open' || o.progress === 'partly_packed') || o.event_cancelled) return false;
+    const by = shipByDate(o.event_date, leadDays);
+    return !!by && today >= by;
+  }
+
   return {
+    DEFAULT_SHIP_LEAD_DAYS, shipByDate, needsShipping,
     CATEGORIES, CATEGORY_HINTS, RETURNABLE_CATEGORY, TYPES, BATCH_TYPES,
     INWARD_SOURCES, REF_REQUIRED_SOURCES, EVENT_RETURN, SCRAP_REASONS, UNITS,
     InventoryError, wholeNumber, normalizeItem, normalizeOpening, normalizeCategory, validateHeader,

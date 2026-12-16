@@ -128,6 +128,16 @@ handle live data.
   - I22 The snapshot needs the matching link and browser key, an unexpired and unrevoked link, and never includes `user_access` or any write. Enforced: `view_link_snapshot`; the app's `ViewStore` refuses every write method, and write RPCs need a signed-in user anyway (G1).
 - sinks: `view_link_snapshot` (reads every app table except the team list)
 
+### S8 Scheduled sync and Slack alert
+- paths: `supabase/functions/scheduled-sync/*.ts`, `supabase/functions/_shared/shipstation-ohq/alerts.ts`, `supabase/cron.sql`, migration `014_scheduled_sync.sql`
+- reached by: P1 (the function URL is public, `verify_jwt` off); pg_cron
+- input: `x-sync-secret` header, JSON body `alert`; ShipStation and OHQ responses (P7)
+- invariants:
+  - I23 Nothing runs unless the header matches the Vault secret `scheduled_sync_secret` (32+ characters). Enforced: `scheduled-sync/handler.ts` `handleScheduled`, `cron_secret_ok` (not callable by anon or signed-in users).
+  - I24 The service role passes `_require_perm`; only Supabase's servers hold its key, and it could already change every table. Enforced: `_is_service` (JWT `role` claim, verified by Supabase).
+  - I25 Slack gets order numbers, event names, dates and counts only (escaped for Slack), and only to a `https://hooks.slack.com/services/` URL from a Supabase secret. Enforced: `alerts.ts` `slackMessage`, `handleScheduled` `SLACK_HOOK`.
+- sinks: `import_orders`, `mark_shipstation_seen`, `set_order_event_dates`, `sync_runs`, Slack webhook
+
 ### S5 Browser app
 - paths: `index.html`, `js/*.js`, `css/*.css`
 - reached by: P1 (loads the page), P3, P4, P5; renders data from P4 and P6

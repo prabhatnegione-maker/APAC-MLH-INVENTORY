@@ -210,6 +210,21 @@ assert.ok(!L.PERMISSIONS.some((p) => p[0] === 'manage_items'));
   ev.orders[1].ohq_event_status = 'canceled';
   assert.strictEqual(L.orderSummaries(ev)[1].event_cancelled, true);
 }
+// shipping deadline: ship at least 10 days before the event (same rule as the Slack alert)
+{
+  assert.strictEqual(L.shipByDate('2026-12-26'), '2026-12-16');
+  assert.strictEqual(L.shipByDate('2026-03-05', 7), '2026-02-26');
+  assert.strictEqual(L.shipByDate(null), null);
+  const ord = (extra) => ({ status: 'open', progress: 'open', event_date: '2026-12-26', ...extra });
+  assert.strictEqual(L.needsShipping(ord(), '2026-12-15'), false);                          // 11 days out
+  assert.strictEqual(L.needsShipping(ord(), '2026-12-16'), true);                           // 10 days out
+  assert.strictEqual(L.needsShipping(ord({ progress: 'partly_packed' }), '2026-12-30'), true); // event passed, still not packed
+  assert.strictEqual(L.needsShipping(ord({ progress: 'packed' }), '2026-12-20'), false);
+  assert.strictEqual(L.needsShipping(ord({ status: 'cancelled', progress: 'cancelled' }), '2026-12-20'), false);
+  assert.strictEqual(L.needsShipping(ord({ event_cancelled: true }), '2026-12-20'), false);
+  assert.strictEqual(L.needsShipping(ord({ event_date: null }), '2026-12-20'), false);
+  assert.strictEqual(L.needsShipping(ord(), '2026-12-11', 15), true);                       // lead time from the setting
+}
 // sample data is consistent
 const demo = L.sampleState('demo');
 assert.ok(L.stockLevels(demo).every((i) => i.on_hand >= 0));

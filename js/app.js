@@ -1211,31 +1211,44 @@
   // and whether the event has been cancelled in OHQ (so nobody packs for an event that is off).
   const CANCELLED_BADGE = '<span class="badge out">Event cancelled</span>';
   const eventAttention = (o) => o.event_date_changed || o.event_cancelled;
+  // Ship-by date: shipLeadDays (app_settings.ship_lead_days, 10) before the event, the same rule as the Slack alert.
+  let shipLeadDays = L.DEFAULT_SHIP_LEAD_DAYS;
+  const todayLocal = () => new Date().toLocaleDateString('en-CA');   // YYYY-MM-DD in this device's time zone
+  const SHIP_NOW_BADGE = '<span class="badge out">Ship now</span>';
   const eventDateLine = (o) => {
     if (!o.ohq_event_id) return '';
     if (!o.event_date) return `<div class="sub-line">${o.event_cancelled ? CANCELLED_BADGE : 'Event date not in OHQ'}</div>`;
-    return `<div class="sub-line">Event ${fmtDay(o.event_date)}${o.event_cancelled ? ` ${CANCELLED_BADGE}` : ''}${o.event_date_changed ? ` <span class="badge low">Moved</span> <span>was ${fmtDay(o.original_event_date)}</span>` : ''}</div>`;
+    const by = L.shipByDate(o.event_date, shipLeadDays);
+    const shipNow = L.needsShipping(o, todayLocal(), shipLeadDays);
+    return `<div class="sub-line">Event ${fmtDay(o.event_date)}${o.event_cancelled ? ` ${CANCELLED_BADGE}` : ''}${o.event_date_changed ? ` <span class="badge low">Moved</span> <span>was ${fmtDay(o.original_event_date)}</span>` : ''}</div>`
+      + (o.event_cancelled || !by || o.progress === 'packed' || o.status !== 'open' ? '' : `<div class="sub-line">Ship by ${fmtDay(by)}${shipNow ? ` ${SHIP_NOW_BADGE}` : ''}</div>`);
   };
 
   async function viewOrders(view, params, isStale) {
-    const [orders, addrs] = await Promise.all([store.listOrders(), can('ship') ? store.listOrderAddresses(null) : Promise.resolve([])]);
+    const [orders, addrs, settings, lastRun] = await Promise.all([store.listOrders(), can('ship') ? store.listOrderAddresses(null) : Promise.resolve([]),
+      store.getSettings().catch(() => ({})), store.lastSyncRun().catch(() => null)]);
     if (isStale()) return;
+    if (Number.isInteger(Number(settings.ship_lead_days))) shipLeadDays = Number(settings.ship_lead_days);
     const addrBy = new Map(addrs.map((a) => [a.order_id, a]));
     const canShip = can('ship'), admin = can('manage_users'); // deleting orders is admin-only
     const canSelect = canShip || admin;
-    const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all', 'moved'].includes(params.get('show')) ? params.get('show') : 'topack' };
+    const f = { q: params.get('q') || '', show: ['packed', 'cancelled', 'all', 'moved', 'shipnow'].includes(params.get('show')) ? params.get('show') : 'topack' };
     const isOpen = (o) => o.progress === 'open' || o.progress === 'partly_packed';
     const toPack = orders.filter(isOpen).length;
     const moved = orders.filter((o) => isOpen(o) && eventAttention(o)).length;
+    const shipNow = orders.filter((o) => L.needsShipping(o, todayLocal(), shipLeadDays)).length;
     const byId = new Map(orders.map((o) => [o.id, o]));
     const selected = new Set();
     let shown = [];
     view.innerHTML = pageHead('Orders', 'Orders imported from ShipStation. Pack against an order to record exactly which stock went to it.',
       canShip ? `${store.mode === 'live' ? `<button class="btn" id="ss-sync">${ICON.download}Sync from ShipStation</button>` : ''}<button class="btn primary" id="imp">${ICON.upload}Import orders</button>` : '') + `
+      ${lastRun ? `<p class="sync-note">${lastRun.ok === false
+        ? `${ICON.alert || ''}The last automatic ShipStation sync (${esc(fmtDate(lastRun.started_at))}) had a problem: ${esc(lastRun.error || 'unknown error')}`
+        : `Synced from ShipStation automatically every 6 hours · last ${esc(fmtDate(lastRun.finished_at || lastRun.started_at))} · orders should ship ${fmtN(shipLeadDays)} days before the event`}</p>` : ''}
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search order, event, name or city…"></div>
-          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button>${moved ? `<button data-v="moved">Event moved or cancelled (${fmtN(moved)})</button>` : ''}</div>
+          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button>${shipNow ? `<button data-v="shipnow">Ship now (${fmtN(shipNow)})</button>` : ''}${moved ? `<button data-v="moved">Event moved or cancelled (${fmtN(moved)})</button>` : ''}</div>
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
         </div>
         ${canSelect ? `<div class="bulk-bar" id="bulk" hidden>
@@ -1276,6 +1289,7 @@
         if (f.show === 'packed' && o.progress !== 'packed') return false;
         if (f.show === 'cancelled' && o.progress !== 'cancelled') return false;
         if (f.show === 'moved' && !(isOpen(o) && eventAttention(o))) return false;
+        if (f.show === 'shipnow' && !L.needsShipping(o, todayLocal(), shipLeadDays)) return false;
         const a = addrBy.get(o.id) || {};
         const hay = [o.order_number, o.event, o.country, a.name, a.city, a.postal_code].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));

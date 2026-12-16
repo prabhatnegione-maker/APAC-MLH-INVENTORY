@@ -11,3 +11,4 @@ export {
   pullOrders, checkEventDates, syncEventDates, todayIso, DEFAULT_ORDER_NUMBER_PREFIX, DEFAULT_MAX_WRITES, EDITABLE_STATUSES,
   type PullOrdersOptions, type CheckDatesOptions, type SyncOptions, type SyncResult, type SyncOutcome
 } from "./sync.ts";
+export { dueOrders, slackMessage, addDays, daysBetween, type AlertOrder, type DueOrder, type DueReport } from "./alerts.ts";

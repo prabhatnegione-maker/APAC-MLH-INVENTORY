@@ -376,3 +376,33 @@ update view_links set expires_at = now() - interval '1 second' where token_hash 
 set role anon;
 select claim_view_link(:'tok2');                                                                -- expect error: expired
 reset role;
+
+-- ---------- 014: scheduled sync and Slack alert ----------
+\echo '--- scheduled sync'
+set role authenticated;
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select mark_shipstation_seen('["cm-ep-t1", "NOT-AN-ORDER"]') as seen;                          -- 1 (case-insensitive)
+select shipstation_seen_at is not null as seen_t1 from order_summary where order_number = 'CM-EP-T1';   -- t
+select mark_shipstation_seen('{"x":1}');                                                       -- expect error: must be a list
+select (value)::int as lead_days from app_settings where key = 'ship_lead_days';              -- 10
+select count(*) >= 0 as can_read_runs from sync_runs;                                           -- t
+insert into app_settings values ('x', '1');                                                    -- expect error: read-only
+insert into sync_runs (ok) values (true);                                                      -- expect error: read-only
+select cron_secret_ok('anything');                                                             -- expect error: not for people
+set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
+set request.jwt.claims = '{"email":"viewer@example.com"}';
+select mark_shipstation_seen('["CM-EP-T1"]');                                                  -- expect error: viewer can't
+-- Supabase's own server functions (service role, no user) pass permission checks
+set request.jwt.claim.sub = '';
+set request.jwt.claims = '{"role":"service_role"}';
+select mark_shipstation_seen('["CM-EP-T2"]') as service_seen;                                  -- 1
+select (set_order_event_dates('[{"order_number":"CM-EP-T2","event_date":"2026-12-20"}]') ->> 'updated') as service_dates;  -- 1
+set request.jwt.claims = '{"role":"authenticated"}';
+select mark_shipstation_seen('["CM-EP-T2"]');                                                  -- expect error: no user, not service
+reset role;
+set role anon;
+select count(*) from app_settings;                                                             -- expect error: anon
+select count(*) from sync_runs;                                                                -- expect error: anon
+reset role;
+select cron_secret_ok('anything') as no_vault_no_entry;                                        -- f

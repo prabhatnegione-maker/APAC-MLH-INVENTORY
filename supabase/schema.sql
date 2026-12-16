@@ -65,7 +65,8 @@ create table public.orders (
   original_event_date  date,        -- event date the order was placed for (its internal note)
   event_date           date,        -- the event's current start date in OHQ
   ohq_event_status     text check (ohq_event_status ~ '^[a-z][a-z _-]{0,39}$'),  -- e.g. approved, cancelled
-  event_checked_at     timestamptz  -- when OHQ was last asked
+  event_checked_at     timestamptz, -- when OHQ was last asked
+  shipstation_seen_at  timestamptz   -- when ShipStation last listed it as awaiting (every sync)
 );
 create unique index orders_number_unique on public.orders (lower(order_number));
 
@@ -256,9 +257,15 @@ language sql stable security definer set search_path = public as $$
   select public.has_perm('manage_users');
 $$;
 
+create function public._is_service() returns boolean
+language sql stable set search_path = public as $$ select coalesce(auth.jwt() ->> 'role', '') = 'service_role' $$;
+
+-- Supabase's own server functions run with the service role (only Supabase's servers hold that key);
+-- they pass every permission check, as they could already change any table directly.
 create function public._require_perm(p text, p_message text) returns void
 language plpgsql stable set search_path = public as $$
 begin
+  if public._is_service() then return; end if;   -- Supabase's own server functions (service role)
   perform public._require_user();
   if not public.has_perm(p) then
     raise exception '%', p_message;
@@ -1254,3 +1261,69 @@ revoke execute on function public.create_view_link(text), public.list_view_links
 grant execute on function public.create_view_link(text), public.list_view_links(), public.revoke_view_link(uuid) to authenticated;
 revoke execute on function public.claim_view_link(text), public.view_link_snapshot(text, text) from public;
 grant execute on function public.claim_view_link(text), public.view_link_snapshot(text, text) to anon, authenticated;
+
+-- ---------------------------------------------------------------- scheduled sync and Slack alert (014)
+-- Every order number ShipStation listed in this pull gets shipstation_seen_at = now(). Packing & shipping.
+create function public.mark_shipstation_seen(p_order_numbers jsonb) returns integer
+language plpgsql security definer set search_path = public as $$
+declare v_n integer;
+begin
+  perform public._require_perm('ship', 'You don''t have permission to update orders. Ask an admin.');
+  if p_order_numbers is null or jsonb_typeof(p_order_numbers) <> 'array' then
+    raise exception 'Order numbers must be a list.';
+  end if;
+  update public.orders o set shipstation_seen_at = now()
+   where lower(o.order_number) in (select lower(btrim(x)) from jsonb_array_elements_text(p_order_numbers) x);
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+revoke execute on function public.mark_shipstation_seen(jsonb) from public, anon;
+grant execute on function public.mark_shipstation_seen(jsonb) to authenticated;
+
+create table public.app_settings (
+  key        text primary key,
+  value      jsonb not null,
+  updated_at timestamptz not null default now()
+);
+insert into public.app_settings (key, value) values ('ship_lead_days', '10');
+alter table public.app_settings enable row level security;
+create policy "active users can read settings" on public.app_settings for select to authenticated using (public.has_access());
+revoke all on public.app_settings from anon, authenticated;
+grant select on public.app_settings to authenticated;
+
+create table public.sync_runs (
+  id          bigint generated always as identity primary key,
+  started_at  timestamptz not null default now(),
+  finished_at timestamptz,
+  ok          boolean,
+  summary     jsonb,
+  error       text
+);
+alter table public.sync_runs enable row level security;
+create policy "active users can see sync runs" on public.sync_runs for select to authenticated using (public.has_access());
+revoke all on public.sync_runs from anon, authenticated;
+grant select on public.sync_runs to authenticated;
+
+-- The scheduler's secret lives only in Supabase Vault (name 'scheduled_sync_secret'); see supabase/cron.sql.
+create function public.cron_secret_ok(p_secret text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare v text;
+begin
+  begin
+    execute 'select decrypted_secret from vault.decrypted_secrets where name = ''scheduled_sync_secret'' limit 1' into v;
+  exception when others then return false;   -- no Vault (local tests)
+  end;
+  return v is not null and length(v) >= 32 and p_secret is not null and p_secret = v;
+end $$;
+revoke execute on function public.cron_secret_ok(text) from public, anon, authenticated;
+revoke execute on function public._is_service() from public, anon;
+grant execute on function public._is_service() to authenticated;
+
+-- ---------------------------------------------------------------- service role (015)
+-- 015: What the scheduled-sync server function (service role) may use. In this project the service role
+-- gets no automatic rights on new tables or functions, so they are granted here, and only these.
+grant select on public.orders, public.order_lines, public.order_line_status, public.order_summary, public.movements,
+  public.items, public.products, public.sku_matches, public.app_settings to service_role;
+grant select, insert, update on public.sync_runs to service_role;
+grant execute on function public.import_orders(jsonb), public.set_order_event_dates(jsonb), public.mark_shipstation_seen(jsonb),
+  public.cron_secret_ok(text) to service_role;

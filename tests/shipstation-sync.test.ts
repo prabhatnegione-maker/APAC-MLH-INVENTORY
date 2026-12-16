@@ -26,6 +26,7 @@ function setup(opts: { perms?: string[]; orders?: ShipStationOrder[]; ohq?: Reco
       if (fn === "has_perm") return { data: perms.includes(args.p), error: null };
       if (fn === "import_orders") return { data: { added: new Set(args.p_rows.map((r: any) => r.order_number)).size, skipped: 0, lines: args.p_rows.length, addresses: 1 }, error: null };
       if (fn === "set_order_event_dates") return { data: { updated: args.p_rows.length, not_found: 0 }, error: null };
+      if (fn === "mark_shipstation_seen") return { data: args.p_order_numbers.length, error: null };
       return { data: null, error: { message: "unexpected " + fn } };
     },
     from: () => {
@@ -100,6 +101,15 @@ test("import pulls India orders, imports them as the caller, and stores OHQ even
   const dates = s.rpcs.find((x) => x.fn === "set_order_event_dates")!.args.p_rows;
   assert.deepEqual(dates, [{ order_number: "CM-EP-Pune-1", shipstation_order_id: 11, ohq_event_id: "16020", original_event_date: "2026-12-16", event_date: "2027-01-09", ohq_event_status: "approved" }]);
   assert.equal(s.posts.length, 0, "import never writes to ShipStation");
+  // every order ShipStation still lists (any country) is marked as still waiting there
+  assert.deepEqual(s.rpcs.find((x) => x.fn === "mark_shipstation_seen")!.args.p_order_numbers, ["CM-EP-Pune-1", "SS-900", "CM-EP-NYC-1"]);
+});
+
+test("a partial pull (since) doesn't mark orders as still waiting in ShipStation", async () => {
+  const s = setup({ orders: [ssOrder(12, "SS-900", "IN", null, [{ sku: "A", quantity: 1 }])] });
+  const r = await call({ action: "import", since: "2026-12-01T00:00:00Z" }, s.deps);
+  assert.equal(r.status, 200);
+  assert.equal(s.rpcs.some((x) => x.fn === "mark_shipstation_seen"), false);
 });
 
 test("import with countries: [] takes every country", async () => {

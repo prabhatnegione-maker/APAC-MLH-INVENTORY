@@ -173,6 +173,8 @@
       if (String(password || '').length < 8) throw new Error('The temporary password must be at least 8 characters.');
     }
     async changeMyPassword() { throw new Error('Passwords only exist in the live version.'); }
+    async getSettings() { return {}; }
+    async lastSyncRun() { return null; }
     async createViewLink() { throw new Error('View-only links need the live database.'); }
     async listViewLinks() { return []; }
     async revokeViewLink() { throw new Error('View-only links need the live database.'); }
@@ -400,6 +402,15 @@
       for (const r of rows) { try { clean.push(L.normalizeProduct(r)); } catch (e) { /* skip blank rows */ } }
       return check(await this.sb.rpc('import_products', { p_rows: clean }));
     }
+    // Settings (ship_lead_days) and the last scheduled ShipStation sync.
+    async getSettings() {
+      const { data } = await this.sb.from('app_settings').select('key, value');
+      return Object.fromEntries((data || []).map((r) => [r.key, r.value]));
+    }
+    async lastSyncRun() {
+      const { data } = await this.sb.from('sync_runs').select('started_at, finished_at, ok, error').order('started_at', { ascending: false }).limit(1);
+      return data && data[0] ? data[0] : null;
+    }
     // Disposable view-only links (admins). The token comes back once, from create, and is never stored.
     async createViewLink(note) { return check(await this.sb.rpc('create_view_link', { p_note: note || null })); }
     async listViewLinks() { return check(await this.sb.rpc('list_view_links')); }
@@ -470,6 +481,8 @@
     async listOrderLines(ids) { const s = await this._load(); const set = new Set(ids); return s.lines.filter((l) => set.has(l.order_id)); }
     async listOrderAddresses(ids) { const s = await this._load(); if (!ids) return s.addresses; const set = new Set(ids); return s.addresses.filter((a) => set.has(a.order_id)); }
     async photoUrls() { return {}; } // photos are in a private bucket that needs a sign-in
+    async getSettings() { return {}; }
+    async lastSyncRun() { return null; }
     async listTeam() { throw new Error(READ_ONLY); }
   }
   ['createItem', 'updateItem', 'setItemActive', 'recordMovement', 'recordBatch', 'reverseMovement', 'importItems', 'addProduct',

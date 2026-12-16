@@ -220,6 +220,33 @@ Code: `supabase/functions/shipstation-sync/` (the function) and `supabase/functi
 (ShipStation client, OHQ client, note parser, custom-field rules; plain TypeScript with `.ts` imports so
 Deno and the Node tests both run it).
 
+### Automatic sync every 6 hours and the Slack "orders to ship" message
+
+- **Ship-by rule:** an order should ship at least **10 days before its event** (`app_settings.ship_lead_days`;
+  change it with `update app_settings set value = '14' where key = 'ship_lead_days'`). It **needs shipping**
+  once today is on or after that date and it isn't fully packed in the app. The Orders page shows
+  **Ship by *date*** under each Hack Day pack's event date, a red **Ship now** badge, and a **Ship now (n)**
+  filter (`js/logic.js` `shipByDate`, `needsShipping`; the alert uses the same rule in
+  `_shared/shipstation-ohq/alerts.ts`).
+- **Every 6 hours** (05:45, 11:45, 17:45, 23:45 IST) Supabase's scheduler (pg_cron, `supabase/cron.sql`) calls
+  the server function `scheduled-sync`, which does exactly what **Import orders and check event dates** and
+  **Only re-check event dates** do (India, read-only towards ShipStation). The Orders page says when it last
+  ran, or what went wrong. Each run is a row in `sync_runs`.
+- **Still waiting in ShipStation?** Every full pull stamps `orders.shipstation_seen_at` on each order
+  ShipStation lists as awaiting or on hold (`mark_shipstation_seen`; manual syncs do it too). An open order
+  that wasn't listed has been shipped or cancelled in ShipStation but not packed in the app; the alert says so.
+- **Slack, weekdays 10:00 IST:** the same sync, then one message listing every order that needs shipping
+  (event date, days to go, ship-by date, packed so far, "date moved from", the ShipStation warning above),
+  open orders whose event is cancelled in OHQ, and a count of open orders with no event date. No message when
+  nothing needs shipping. Order numbers, event names, dates and counts only: no addresses or phones.
+- **Slack setup:** a Slack app with an *Incoming Webhook* for the channel; its URL goes in the Supabase secret
+  `SLACK_WEBHOOK_URL` (only `https://hooks.slack.com/services/…` is accepted). Until then runs record
+  `slack: not_configured` in `sync_runs.summary`. `APP_URL` (optional) changes the link in the message.
+- **Security:** the scheduler sends a random secret kept only in Supabase Vault (`scheduled_sync_secret`);
+  `scheduled-sync` checks it with `cron_secret_ok` before doing anything, and runs with the service role, which
+  `_require_perm` lets through (migration 014). Change the secret by updating it in Vault: the scheduler and
+  the check both read it from there.
+
 ## 6. Users and permissions
 
 Roles are presets; individual ticks can be changed per person on the Team page.
@@ -316,6 +343,7 @@ short-lived signed links.
 | `010_one_category_field` | Partner swag category added, "Consumables" shown as Other consumables, kind no longer required or checked |
 | `011_audit_fixes` | editing a user keeps them deactivated; deleting orders is admin-only (security audit 2026-12-14) |
 | `012_order_event_dates` | ShipStation order id, OHQ event id, event dates and OHQ event status on orders; `order_summary.event_date_changed` and `event_cancelled`; `set_order_event_dates` |
+| `014_scheduled_sync` | `orders.shipstation_seen_at`, `mark_shipstation_seen`, `app_settings` (`ship_lead_days` = 10), `sync_runs`, `cron_secret_ok`, service role passes `_require_perm`; the scheduler itself is `supabase/cron.sql` |
 | `013_view_links` | Disposable view-only links: `view_links`, `create_view_link`, `list_view_links`, `revoke_view_link`, `claim_view_link`, `view_link_snapshot` |
 
 All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
@@ -330,7 +358,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 84, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 92, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.
@@ -339,6 +367,7 @@ Always test on a local copy before touching the live database.
   (Known harmless difference: on live, the `items` columns are in a different order, so
   `stock_levels` lists them differently.)
 - `tests/admin-users.test.ts` — the edge function (run with bun / deno).
+- `node --test tests/scheduled-sync.test.ts` — the ship-by rule, the Slack message and the scheduled sync.
 - `node --test tests/shipstation-ohq.test.ts tests/shipstation-sync.test.ts` — the ShipStation / OHQ code and the
   `shipstation-sync` function, against fake ShipStation, OHQ and database (Node 22.18+, or `bun test`).
 - Browser checks were done with Playwright against demo mode (open `index.html` with empty keys) at
@@ -378,10 +407,8 @@ Always test on a local copy before touching the live database.
   Orders show the newest 1,000. Fine for now; add paging or date filters when volumes grow.
 - **Backups:** the free plan has no point-in-time restore. Export Inventory and History as CSV
   regularly, or move to a paid plan.
-- **Scheduled ShipStation sync:** `shipstation-sync` runs when someone clicks it. It could also run on a
-  schedule (Supabase cron calling the function with a service account that has Packing & shipping), every
-  15–30 minutes. ShipStation's API keys can't be limited to read-only, so keep the write switch off unless
-  needed, and mind ShipStation's 40 requests per minute, shared with Zoho's own import.
+- **Ship-by lead time per event type:** one lead time (10 days) for every order today. If some packs need
+  longer, `app_settings` could hold one per order-number prefix.
 - **View-only links show no photos:** item photos need a signed-in user. If wanted, `view_link_snapshot`
   could be paired with a small Edge Function that signs photo URLs for a valid link.
 - **Phone app:** the site works on phones. Next easy step is making it installable ("Add to Home

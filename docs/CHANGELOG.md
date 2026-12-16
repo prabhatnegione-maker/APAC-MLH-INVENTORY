@@ -3,6 +3,12 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-12-16
+- **Automatic ShipStation sync every 6 hours and a daily Slack "orders to ship" message** (migration
+  `014_scheduled_sync`, new server function `scheduled-sync`, scheduler in `supabase/cron.sql`). Orders should
+  ship 10 days before the event: the Orders page shows each Hack Day pack's **ship-by** date, a **Ship now**
+  badge and filter, and when the automatic sync last ran. Weekdays at 10:00 IST Slack gets the orders that need
+  shipping, cancelled events and orders ShipStation no longer lists but the app hasn't packed (needs the
+  `SLACK_WEBHOOK_URL` secret).
 - **Dashboard number cards are clickable**: Items tracked, Units in stock, Low stock and Out of stock open
   Inventory with the matching filter (new *Has stock on hand* filter for Units in stock).
 - **Disposable view-only links** (migration `013_view_links`). Admins create a link on the Team page and copy
