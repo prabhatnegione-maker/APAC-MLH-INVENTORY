@@ -248,6 +248,25 @@ security on every table. There must always be at least one active admin who can 
 changes it, so an edit can't quietly bring back a deactivated person (fixed 2026-12-14). The UI hides what you can't do, but
 that is only cosmetic.
 
+### View-only links (disposable)
+Admins can let someone look around without an account: **Team → View-only links → Create view-only link**
+(optional note for who it's for), then **Copy**. The link looks like `…/#/view/<64 hex characters>`.
+- **What the viewer sees:** every screen that needs no ticks (Dashboard, Inventory, Products, Orders, History,
+  Settings) with **ship-to names, addresses and phones**, read-only. Not the team list, not item photos (they
+  sit in a private bucket that needs a sign-in), and none of the action pages or buttons.
+- **Works once:** the first browser to open it claims it (`claim_view_link`) and gets a browser key kept in that
+  tab (`sessionStorage`), so refreshing works but another browser, tab or person gets "already used".
+  Closing the tab, or **Close this view**, ends it for good.
+- **1 hour:** every link stops working 1 hour after it was created, opened or not. **Revoke** stops it at once,
+  even mid-look. The sidebar shows the viewer when it ends.
+- **How it's built:** the database keeps only SHA-256 fingerprints of the link and the browser key
+  (`view_links`, no direct access for anyone), so the link is shown once and can't be recovered. The viewer's
+  browser never signs in: it calls `view_link_snapshot(token, key)` over the public REST endpoint, which checks
+  both and returns one read-only snapshot (`stock_levels`, newest 5,000 `movements`, `products`,
+  `order_summary`, `order_line_status`, `order_addresses`); the app re-reads it at most every 30 seconds.
+  `js/store.js` `ViewStore` serves the app from that snapshot and refuses every change.
+- Admin functions: `create_view_link(note)`, `list_view_links()` (last 30 days), `revoke_view_link(id)`.
+
 History: until 2026-11-25 one permission, `manage_items`, covered adding, editing and archiving items, and
 the item code could never be changed. Migration `009_item_permissions` split it into the three above
 (everyone who had it got all three) and made the code editable.
@@ -296,6 +315,7 @@ short-lived signed links.
 | `010_one_category_field` | Partner swag category added, "Consumables" shown as Other consumables, kind no longer required or checked |
 | `011_audit_fixes` | editing a user keeps them deactivated; deleting orders is admin-only (security audit 2026-12-14) |
 | `012_order_event_dates` | ShipStation order id, OHQ event id, event dates and OHQ event status on orders; `order_summary.event_date_changed` and `event_cancelled`; `set_order_event_dates` |
+| `013_view_links` | Disposable view-only links: `view_links`, `create_view_link`, `list_view_links`, `revoke_view_link`, `claim_view_link`, `view_link_snapshot` |
 
 All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
@@ -309,7 +329,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 73, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 84, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.
@@ -361,6 +381,8 @@ Always test on a local copy before touching the live database.
   schedule (Supabase cron calling the function with a service account that has Packing & shipping), every
   15–30 minutes. ShipStation's API keys can't be limited to read-only, so keep the write switch off unless
   needed, and mind ShipStation's 40 requests per minute, shared with Zoho's own import.
+- **View-only links show no photos:** item photos need a signed-in user. If wanted, `view_link_snapshot`
+  could be paired with a small Edge Function that signs photo URLs for a valid link.
 - **Phone app:** the site works on phones. Next easy step is making it installable ("Add to Home
   screen", a web app manifest). A real APK would wrap the same site (e.g. Capacitor / Trusted Web
   Activity).

@@ -24,7 +24,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
 - **Scrap**: write off outdated / damaged material, tracked separately from shipments
 - **History**: every entry, who made it and when. **Only admins can reverse entries.**
-- **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate
+- **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate; create **view-only links** to let someone look around without an account (read-only, includes ship-to addresses, works once, expires after 1 hour, can be revoked)
 - **Import items**: set up day-0 stock from a spreadsheet
 - **Settings → Appearance**: MLH colours (default), Dark, or Match my device; or tap the sun/moon button next to your name. Each person/device chooses their own.
 - **Physical count**: open any item → "Correct stock after a physical count"

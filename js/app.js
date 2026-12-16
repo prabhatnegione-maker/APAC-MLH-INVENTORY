@@ -17,6 +17,7 @@
     return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: sameYear ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' });
   };
   const who = (e) => (e || '').split('@')[0];
+  const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '—';
   const fmtDay = (iso) => iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
   function fmtRel(iso) {
     if (!iso) return '—';
@@ -215,15 +216,22 @@
               <div class="mode-card"><strong>Demo mode</strong>Data is saved in this browser only. Connect Supabase to share it with your team.
                 <div class="row-actions"><button class="btn sm" id="demo-sample">Reset sample</button><button class="btn sm" id="demo-empty">Start empty</button></div>
               </div>` : ''}
-            <div class="user-row"><button class="me-btn" id="me" title="My account"><span class="me-name">${esc((store.access && store.access.full_name) || user.email)}</span>
-                <span class="badge plain role">${esc((store.access && L.ROLES[store.access.role]) || 'No access')}</span></button>
+            ${store.mode === 'view' ? `
+              <div class="mode-card view-card"><strong>View-only link</strong>You can look around, but nothing can be changed.
+                ${store.expiresAt ? `This link stops working at <b>${esc(fmtTime(store.expiresAt))}</b>.` : ''}
+                <div class="row-actions"><button class="btn sm" id="view-close">Close this view</button></div>
+              </div>` : ''}
+            <div class="user-row"><button class="me-btn" id="me" title="${store.mode === 'view' ? 'View-only link' : 'My account'}"${store.mode === 'view' ? ' disabled' : ''}><span class="me-name">${esc((store.access && store.access.full_name) || user.email)}</span>
+                <span class="badge plain role">${esc(store.mode === 'view' ? 'View only' : (store.access && L.ROLES[store.access.role]) || 'No access')}</span></button>
               <button class="icon-btn" id="theme-toggle" title="Switch light / dark"></button>
               ${store.mode === 'live' ? `<button class="icon-btn" id="signout" title="Sign out">${ICON.logout}</button>` : ''}</div>
           </div>
         </aside>
         <main class="main" id="view"></main>
       </div>`;
-    $('#me').onclick = openMyAccount;
+    if (store.mode !== 'view') $('#me').onclick = openMyAccount;
+    const vc = $('#view-close');
+    if (vc) vc.onclick = async () => { await store.signOut(); renderViewEnded('You closed this view. The link can\'t be opened again; ask for a new one if you need another look.'); };
     $('#theme-toggle').onclick = () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
@@ -242,6 +250,16 @@
     const de = $('#demo-empty');
     if (de) de.onclick = () => confirmModal('Start with an empty inventory?', 'This clears all demo items and history in this browser.', 'Clear everything', 'out-btn', async () => { store.resetEmpty(); refresh(); toast('Inventory cleared'); });
   }
+
+  // A view-only link that has been used, has expired or was revoked.
+  function renderViewEnded(message) {
+    if (store && store.signOut) store.signOut();
+    clearTimeout(viewTimer);
+    root.innerHTML = `<div class="login"><div class="card"><h1>View-only link</h1>
+      <p>${esc(message)}</p>
+      <a class="btn block" href="${esc(location.pathname)}" id="to-sign-in">Go to sign in</a></div></div>`;
+  }
+  let viewTimer = null;
 
   function renderNoAccess() {
     root.innerHTML = `<div class="login"><div class="card"><h1>No access yet</h1>
@@ -1177,13 +1195,13 @@
       <button type="button" class="btn sm" data-copy-addr="${esc(lines.join('\n'))}">${ICON.copy}Copy address</button></div>
       <div class="ship-to-body">${lines.map((l, n) => `<div${n === 0 ? ' class="st-name"' : ''}>${esc(l)}</div>`).join('')}</div></div>`;
   };
-  async function copyText(text) {
+  async function copyText(text, done = 'Address copied') {
     try { await navigator.clipboard.writeText(text); }
     catch (e) {
       const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
       document.body.append(t); t.select(); try { document.execCommand('copy'); } catch (x) { /* ignore */ } t.remove();
     }
-    toast('Address copied');
+    toast(done);
   }
   const orderLink = (id, num) => `<a href="#" class="name-link mono" data-open-order="${esc(id)}">${esc(num)}</a>`;
   const OHQ_EVENT_URL = (id) => `https://organize.mlh.com/events/${encodeURIComponent(id)}`;
@@ -1734,7 +1752,7 @@
   const formPerms = (form) => $$('input[name=perm]:checked', form).map((c) => c.value);
 
   async function viewTeam(view, params, isStale) {
-    const team = await store.listTeam();
+    const [team, links] = await Promise.all([store.listTeam(), store.mode === 'live' ? store.listViewLinks().catch(() => []) : []]);
     if (isStale()) return;
     const me = (user && user.email || '').toLowerCase();
     view.innerHTML = pageHead('Team', 'Who can sign in and what they can do. Deactivated people can\'t sign in, but their history is kept.',
@@ -1756,6 +1774,7 @@
             </div></td></tr>`;
         }).join('')}</tbody>
       </table></div></div>
+      ${store.mode === 'live' ? viewLinksCard(links) : ''}
       <div class="card card-pad" style="margin-top:16px">
         <div class="section-title" style="margin-top:0">What each role can do</div>
         <div class="table-wrap"><table class="matrix">
@@ -1765,6 +1784,7 @@
           </tbody></table></div>
       </div>`;
 
+    wireViewLinks(view);
     const byId = new Map(team.map((u) => [u.user_id, u]));
     $('#add-user').onclick = () => openModal({
       title: 'Add user', submitLabel: 'Create user', body: userFields(null, true), onMount: wireUserForm,
@@ -1811,6 +1831,61 @@
         store.setUserActive(u.user_id, true).then(() => { toast('User reactivated'); refresh(); }, (e) => toast(e.message, 'error'));
       }
     }));
+  }
+
+  // ---------- Disposable view-only links (admins, on the Team page)
+  const viewLinkStatus = (l) => l.revoked_at ? '<span class="badge plain">Revoked</span>'
+    : new Date(l.expires_at) <= new Date() ? '<span class="badge plain">Expired</span>'
+    : l.claimed_at ? `<span class="badge low">Opened ${esc(fmtTime(l.claimed_at))}</span>`
+    : '<span class="badge ok">Not opened yet</span>';
+  const viewLinkLive = (l) => !l.revoked_at && new Date(l.expires_at) > new Date();
+  function viewLinksCard(links) {
+    return `<div class="card" style="margin-top:16px">
+      <div class="card-head"><h2>View-only links</h2><button class="btn sm primary" id="new-view-link">${ICON.plus}Create view-only link</button></div>
+      <div class="card-pad" style="padding-bottom:${links.length ? '4px' : '16px'}">
+        <p class="setup-note" style="margin:0">Let someone look around the app without an account. They see everything here <b>including ship-to addresses</b>, but not the team list or photos, and they can't change anything.
+          Each link works <b>once</b>: the first browser to open it can use it until it expires <b>1 hour</b> after you create it. Anyone else who opens it is turned away.</p>
+      </div>
+      ${links.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Created</th><th>For</th><th>Status</th><th>Works until</th><th></th></tr></thead>
+        <tbody>${links.map((l) => `<tr class="${viewLinkLive(l) ? '' : 'muted'}">
+          <td><div class="main-line">${esc(fmtDate(l.created_at))}</div><div class="sub-line">${esc(l.created_by_email || '')}</div></td>
+          <td class="wrap">${esc(l.note || '—')}</td>
+          <td>${viewLinkStatus(l)}</td>
+          <td>${esc(fmtTime(l.expires_at))}</td>
+          <td style="text-align:right">${viewLinkLive(l) ? `<button class="btn sm danger" data-revoke-link="${esc(l.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody>
+      </table></div>` : ''}
+    </div>`;
+  }
+  function wireViewLinks(view) {
+    const nb = $('#new-view-link', view);
+    if (!nb) return;
+    nb.onclick = () => openModal({
+      title: 'Create view-only link', submitLabel: 'Create link',
+      body: `<div class="field" style="margin:0"><label>Who is it for? <span class="hint">(optional, only you and other admins see this)</span></label>
+        <input class="input" name="note" maxlength="200" placeholder="e.g. Finance team review"></div>
+        <p class="setup-note" style="margin:12px 0 0">The link shows everything, including ship-to names, addresses and phone numbers. It works once and expires 1 hour after you create it.</p>`,
+      onSubmit: async (fd) => {
+        const r = await store.createViewLink(String(fd.get('note') || '').trim());
+        const url = `${location.origin}${location.pathname}#/view/${r.token}`;
+        refresh();
+        openModal({
+          title: 'View-only link ready', submitLabel: 'Done', onSubmit: async () => {},
+          body: `<p class="setup-note" style="margin-top:0">Copy it now: for safety it <b>can't be shown again</b>. If it gets lost, revoke it and create a new one.</p>
+            <div class="field" style="margin:0"><label>Link</label>
+              <div style="display:flex;gap:8px"><input class="input mono" id="vl-url" readonly value="${esc(url)}" style="flex:1;min-width:0">
+              <button type="button" class="btn primary" id="vl-copy">${ICON.copy || ''}Copy</button></div>
+              <span class="hint">Works once, until ${esc(fmtTime(r.expires_at))}. Whoever opens it first gets in; it won't open for anyone after them.</span></div>`,
+          onMount: (m) => {
+            $('#vl-copy', m).onclick = () => copyText(url, 'Link copied');
+            const inp = $('#vl-url', m); inp.onfocus = () => inp.select();
+          },
+        });
+      },
+    });
+    $$('[data-revoke-link]', view).forEach((b) => (b.onclick = () =>
+      confirmModal('Revoke this link?', 'It stops working straight away, including for anyone looking at it right now.', 'Revoke', 'out-btn',
+        async () => { await store.revokeViewLink(b.dataset.revokeLink); toast('Link revoked'); refresh(); })));
   }
 
   function openMyAccount() {
@@ -1924,12 +1999,17 @@
     store = window.createStore();
     try { user = await store.init(); }
     catch (e) {
+      if (store.mode === 'view') { history.replaceState(null, '', location.pathname); return renderViewEnded(e.message); }
       root.innerHTML = `<div class="login"><div class="card"><h1>Can't connect</h1><p>${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Try again</button></div></div>`;
       return;
     }
     window.addEventListener('hashchange', route);
     if (!user) return renderLogin();
     if (store.mode === 'live' && !(store.access && store.access.is_active)) return renderNoAccess();
+    if (store.mode === 'view' && store.expiresAt) {
+      const left = new Date(store.expiresAt).getTime() - Date.now();
+      viewTimer = setTimeout(() => renderViewEnded('This view-only link has expired. Ask for a new one.'), Math.max(0, Math.min(left, 2147483000)));
+    }
     renderShell();
     route();
   }

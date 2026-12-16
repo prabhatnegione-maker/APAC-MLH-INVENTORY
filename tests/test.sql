@@ -330,3 +330,49 @@ set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
 set request.jwt.claims = '{"email":"viewer@example.com"}';
 select set_order_event_dates('[{"order_number":"CM-EP-T1","event_date":"2027-02-01"}]');                -- expect error: viewer can't
 reset role;
+
+-- ---------- 013: disposable view-only links ----------
+\echo '--- view-only links'
+set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+set request.jwt.claims = '{"email":"staff@example.com"}';
+select create_view_link('for finance');                                                         -- expect error: only admins
+select * from list_view_links();                                                                -- expect error: only admins
+select count(*) from view_links;                                                                -- expect error: table is closed
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select (create_view_link('for finance') ->> 'token') as tok \gset
+select length(:'tok') as token_length, (select count(*) from list_view_links()) as links,
+       (select created_by_email from list_view_links() limit 1) as by_whom;                     -- 64, 1, admin@example.com
+reset role;
+select count(*) as token_not_stored from view_links where token_hash = :'tok';                  -- 0: only the fingerprint is kept
+set role anon;
+select view_link_snapshot(:'tok', 'guess');                                                     -- expect error: not claimed / wrong key
+select (claim_view_link(:'tok') ->> 'secret') as sec \gset
+select claim_view_link(:'tok');                                                                 -- expect error: already used
+select claim_view_link('not-a-real-link');                                                      -- expect error: expired/unknown
+select view_link_snapshot(:'tok', 'wrong-key');                                                 -- expect error: wrong browser key
+select jsonb_array_length(s -> 'stock') > 0 as has_stock, jsonb_array_length(s -> 'orders') > 0 as has_orders,
+       jsonb_array_length(s -> 'movements') > 0 as has_history, s ? 'addresses' as has_addresses,
+       s ? 'team' as has_team, (s -> 'movements' -> 0 -> 'item' ->> 'sku') is not null as history_has_items
+  from view_link_snapshot(:'tok', :'sec') s;                                                    -- t t t t f t
+select create_view_link('x');                                                                   -- expect error: anon can't create
+select revoke_view_link(gen_random_uuid());                                                     -- expect error: anon can't revoke
+reset role;
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select revoke_view_link((select id from list_view_links() limit 1));
+select revoked_at is not null as revoked, claimed_at is not null as claimed from list_view_links() limit 1;  -- t, t
+reset role;
+set role anon;
+select view_link_snapshot(:'tok', :'sec');                                                      -- expect error: revoked
+reset role;
+-- expiry: an unopened link stops working after its hour
+set role authenticated;
+select (create_view_link() ->> 'token') as tok2 \gset
+reset role;
+update view_links set expires_at = now() - interval '1 second' where token_hash = _view_hash(:'tok2');
+set role anon;
+select claim_view_link(:'tok2');                                                                -- expect error: expired
+reset role;

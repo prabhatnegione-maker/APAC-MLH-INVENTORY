@@ -173,6 +173,9 @@
       if (String(password || '').length < 8) throw new Error('The temporary password must be at least 8 characters.');
     }
     async changeMyPassword() { throw new Error('Passwords only exist in the live version.'); }
+    async createViewLink() { throw new Error('View-only links need the live database.'); }
+    async listViewLinks() { return []; }
+    async revokeViewLink() { throw new Error('View-only links need the live database.'); }
     resetEmpty() { this.state = L.emptyState(); this._save(); }
     resetSample() { this.state = L.sampleState('Demo user'); this._save(); }
   }
@@ -397,11 +400,94 @@
       for (const r of rows) { try { clean.push(L.normalizeProduct(r)); } catch (e) { /* skip blank rows */ } }
       return check(await this.sb.rpc('import_products', { p_rows: clean }));
     }
+    // Disposable view-only links (admins). The token comes back once, from create, and is never stored.
+    async createViewLink(note) { return check(await this.sb.rpc('create_view_link', { p_note: note || null })); }
+    async listViewLinks() { return check(await this.sb.rpc('list_view_links')); }
+    async revokeViewLink(id) { check(await this.sb.rpc('revoke_view_link', { p_id: id })); }
   }
+
+  // ------------------------------------------------------------ view-only link
+  // Someone opened a disposable link (#/view/<token>). No sign-in: the first browser to open it
+  // claims it and gets a key kept in this tab (sessionStorage, so a refresh still works but other
+  // tabs and browsers don't). Everything is read from one read-only snapshot; nothing can be changed.
+  const VIEW_KEY = 'apac-view-link';
+  const VIEW_HASH = /^#\/?view\/([0-9a-f]{64})\/?$/i;
+  const READ_ONLY = 'This is a view-only link, so nothing can be changed.';
+
+  class ViewStore {
+    constructor(cfg, pendingToken) {
+      this.mode = 'view'; this.cfg = cfg; this.pendingToken = pendingToken || null;
+      this.user = { email: 'View-only link' };
+      this.access = { role: 'viewer', perms: [], full_name: 'Guest viewer', is_active: true };
+      this.isAdmin = false;
+      this.snap = null; this.snapAt = 0;
+      this.session = null;
+      try { this.session = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { this.session = null; }
+    }
+    async _rpc(fn, args) {
+      const res = await fetch(`${cleanUrl(this.cfg.SUPABASE_URL)}/rest/v1/rpc/${fn}`, {
+        method: 'POST',
+        headers: { apikey: this.cfg.SUPABASE_ANON_KEY.trim(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(args),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((body && body.message) || 'Something went wrong talking to the database.');
+      return body;
+    }
+    async init() {
+      if (this.pendingToken) {
+        // A fresh link always wins over an older one in this tab.
+        const claim = await this._rpc('claim_view_link', { p_token: this.pendingToken });
+        this.session = { token: this.pendingToken, secret: claim.secret, expires_at: claim.expires_at };
+        try { sessionStorage.setItem(VIEW_KEY, JSON.stringify(this.session)); } catch (e) { /* this tab only */ }
+        this.pendingToken = null;
+        history.replaceState(null, '', location.pathname + location.search + '#/dashboard'); // keep the token out of the address bar
+      }
+      await this._load(true);
+      return this.user;
+    }
+    get expiresAt() { return this.snap ? this.snap.expires_at : (this.session && this.session.expires_at); }
+    async _load(force) {
+      if (!force && this.snap && Date.now() - this.snapAt < 30000) return this.snap;
+      if (!this.session) throw new Error('This view-only link has expired. Ask for a new one.');
+      this.snap = await this._rpc('view_link_snapshot', { p_token: this.session.token, p_secret: this.session.secret });
+      this.snapAt = Date.now();
+      return this.snap;
+    }
+    async signOut() { try { sessionStorage.removeItem(VIEW_KEY); } catch (e) { /* nothing kept */ } this.session = null; this.snap = null; }
+    async listStock() { return (await this._load()).stock; }
+    async listMovements(opts = {}) { return filterMovements((await this._load()).movements, opts).slice(0, opts.limit || 1000); }
+    async isReversed(id) { return (await this._load()).movements.some((m) => m.reverses_id === id); }
+    async listProducts() { return (await this._load()).products; }
+    async listOrders() { return (await this._load()).orders; }
+    async getOrder(id) {
+      const s = await this._load();
+      const order = s.orders.find((o) => o.id === id);
+      if (!order) throw new Error('Order not found.');
+      return { order, lines: s.lines.filter((l) => l.order_id === id), movements: filterMovements(s.movements, { orderId: id }),
+        address: s.addresses.find((a) => a.order_id === id) || null };
+    }
+    async listOrderLines(ids) { const s = await this._load(); const set = new Set(ids); return s.lines.filter((l) => set.has(l.order_id)); }
+    async listOrderAddresses(ids) { const s = await this._load(); if (!ids) return s.addresses; const set = new Set(ids); return s.addresses.filter((a) => set.has(a.order_id)); }
+    async photoUrls() { return {}; } // photos are in a private bucket that needs a sign-in
+    async listTeam() { throw new Error(READ_ONLY); }
+  }
+  ['createItem', 'updateItem', 'setItemActive', 'recordMovement', 'recordBatch', 'reverseMovement', 'importItems', 'addProduct',
+    'removeProduct', 'importProducts', 'importOrders', 'matchSku', 'setOrderStatus', 'deleteOrder', 'shipstation', 'setItemPhoto',
+    'removeItemPhoto', 'createUser', 'setUserAccess', 'setUserActive', 'resetPassword', 'changeMyPassword',
+    'createViewLink', 'listViewLinks', 'revokeViewLink'].forEach((m) => {
+    ViewStore.prototype[m] = async function () { throw new Error(READ_ONLY); };
+  });
 
   window.createStore = function () {
     const cfg = window.APP_CONFIG || {};
-    if (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) return new SupabaseStore(cfg);
+    if (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) {
+      const m = VIEW_HASH.exec(location.hash);
+      let open = false;
+      try { open = !!sessionStorage.getItem(VIEW_KEY); } catch (e) { /* no storage: no view session */ }
+      if (m || open) return new ViewStore(cfg, m && m[1].toLowerCase());
+      return new SupabaseStore(cfg);
+    }
     return new LocalStore();
   };
 })();

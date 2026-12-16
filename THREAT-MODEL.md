@@ -24,6 +24,9 @@ handle live data.
 - P5 Admin (role `admin`, holds `manage_users`): trusted for everything, including users and permissions.
 - P6 ShipStation export / product-list CSV: data that a P4 imports; names, addresses and SKUs typed by third
   parties (event organisers, customers). Trusted for: nothing; treated as untrusted text.
+- P8 View-link holder: whoever opens a disposable view-only link first, with no login. Controls: the link token,
+  the browser key it is given, the URL hash. Trusted for: reading the snapshot (including ship-to details,
+  by an admin's choice when creating the link) until the link expires or is revoked; nothing else.
 - P7 ShipStation API and OHQ responses read by `shipstation-sync`: the same third-party text as P6, plus
   internal notes and event dates. Trusted for: nothing; treated as untrusted text.
 
@@ -67,7 +70,7 @@ handle live data.
 - input: table and view reads with any filter; direct INSERT/UPDATE/DELETE attempts
 - invariants:
   - I1 Every table has row-level security; reads need an active team member. Enforced: `supabase/schema.sql` `has_access`, policies "active users can view …".
-  - I2 Ship-to details are readable only with the `ship` permission. Enforced: `supabase/schema.sql` policy "packers can view ship-to details".
+  - I2 Ship-to details are readable only with the `ship` permission, or through a view-only link an admin created (S7). Enforced: `supabase/schema.sql` policy "packers can view ship-to details", `view_link_snapshot`.
   - I3 No table accepts direct writes from clients except `items.photo_path` (needs `edit_items`). Enforced: `supabase/schema.sql` grants and policy "item editors can set item photos".
   - I4 Stock entries are append-only. Enforced: `supabase/schema.sql` `prevent_ledger_changes`, trigger `movements_append_only`.
 - sinks: reads of A1 to A4
@@ -113,6 +116,17 @@ handle live data.
   - I17 The ShipStation key lives only in Supabase secrets and is never returned. Enforced: `supabase/functions/shipstation-sync/index.ts`.
   - I18 ShipStation is changed only by `note_changes` with `apply: true`, when `SHIPSTATION_ALLOW_WRITES=true`, only on open `CM-EP-` orders, only one custom field per order, never over text the function didn't write, and at most 10 orders per run. Enforced: `handler.ts` `handle`, `_shared/shipstation-ohq/sync.ts` `syncEventDates`, `custom-fields.ts` `planCustomFieldWrite`.
 - sinks: ShipStation `POST /orders/createorder`, `import_orders`, `set_order_event_dates`
+
+### S7 Disposable view-only links
+- paths: `supabase/migrations/013_view_links.sql`, `js/store.js` `ViewStore`, `js/app.js` `viewLinksCard`
+- reached by: P1, P8 (claim, snapshot); P5 (create, list, revoke)
+- input: link token and browser key (any string), the note text (admins)
+- invariants:
+  - I19 Only admins create, list and revoke links; nobody can read `view_links` directly. Enforced: `create_view_link`, `list_view_links`, `revoke_view_link` (`_require_perm('manage_users')`), RLS with no policies and no grants.
+  - I20 The database never holds a usable link or browser key, only SHA-256 fingerprints. Enforced: `_view_hash`, `create_view_link`, `claim_view_link`.
+  - I21 A link is claimed at most once, atomically, and only before it expires (1 hour after creation) and while not revoked. Enforced: `claim_view_link` (single `UPDATE … WHERE claimed_at IS NULL`).
+  - I22 The snapshot needs the matching link and browser key, an unexpired and unrevoked link, and never includes `user_access` or any write. Enforced: `view_link_snapshot`; the app's `ViewStore` refuses every write method, and write RPCs need a signed-in user anyway (G1).
+- sinks: `view_link_snapshot` (reads every app table except the team list)
 
 ### S5 Browser app
 - paths: `index.html`, `js/*.js`, `css/*.css`
