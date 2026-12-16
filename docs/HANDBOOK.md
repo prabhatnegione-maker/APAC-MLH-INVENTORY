@@ -292,23 +292,28 @@ security on every table. There must always be at least one active admin who can 
 changes it, so an edit can't quietly bring back a deactivated person (fixed 2026-12-14). The UI hides what you can't do, but
 that is only cosmetic.
 
-### View-only links (disposable)
-Admins can let someone look around without an account: **Team → View-only links → Create view-only link**
-(optional note for who it's for), then **Copy**. The link looks like `…/#/view/<64 hex characters>`.
-- **What the viewer sees:** every screen that needs no ticks (Dashboard, Inventory, Products, Orders, History,
-  Settings) with **ship-to names, addresses and phones**, read-only. Not the team list, not item photos (they
-  sit in a private bucket that needs a sign-in), and none of the action pages or buttons.
-- **Works once:** the first browser to open it claims it (`claim_view_link`) and gets a browser key kept in that
-  tab (`sessionStorage`), so refreshing works but another browser, tab or person gets "already used".
-  Closing the tab, or **Close this view**, ends it for good.
-- **1 hour:** every link stops working 1 hour after it was created, opened or not. The Team page lists only
-  **live** links (created by, note, opened or not, end time and minutes left); **Revoke now** ends one early,
+### View-only links (shared)
+Admins can let people look around without an account, for example for a demo: **Team → View-only links →
+Create view-only link**. Choose who it's for (optional note), how long it works (**1, 5, 12 or 24 hours, or
+3 days**; 5 hours by default) and whether to **include ship-to names, addresses and phone numbers** (off by
+default), then **Copy**. The link looks like `…/#/view/<64 hex characters>`.
+- **What viewers see:** every screen that needs no ticks (Dashboard, Inventory, Products, Orders, History,
+  Settings), read-only. Ship-to details only if the admin ticked that option. Not the team list, not item photos
+  (they sit in a private bucket that needs a sign-in), none of the action pages or buttons, and **no Export or
+  other downloads**.
+- **Shared (since `017_shared_view_links`):** any number of people can open the same link at the same time, as
+  often as they like, until it expires or is revoked. Each open is counted (`open_count`). Links created before
+  017 stay single-use: the first browser claims them and gets a browser key, everyone else gets "already used".
+- **Ends on time:** a link stops working when its chosen time is up, opened or not. The Team page lists only
+  **live** links (created by, note, shared or single use, with or without ship-to details, times opened, end
+  time and time left); **Revoke now** ends one early,
   at once, even mid-look, and it drops off the list. The sidebar shows the viewer when it ends.
-- **How it's built:** the database keeps only SHA-256 fingerprints of the link and the browser key
-  (`view_links`, no direct access for anyone), so the link is shown once and can't be recovered. The viewer's
-  browser never signs in: it calls `view_link_snapshot(token, key)` over the public REST endpoint, which checks
-  both and returns one read-only snapshot (`stock_levels`, newest 5,000 `movements`, `products`,
-  `order_summary`, `order_line_status`, `order_addresses`); the app re-reads it at most every 30 seconds.
+- **How it's built:** the database keeps only SHA-256 fingerprints of the link (and, for old single-use links,
+  the browser key) in `view_links`, with no direct access for anyone, so the link is shown once and can't be
+  recovered. The viewer's browser never signs in: it calls `claim_view_link(token)` and then
+  `view_link_snapshot(token, key)` over the public REST endpoint (a shared link needs no key), which returns one
+  read-only snapshot (`stock_levels`, newest 5,000 `movements`, `products`, `order_summary`,
+  `order_line_status`, and `order_addresses` only when the link includes ship-to details); the app re-reads it at most every 30 seconds.
   `js/store.js` `ViewStore` serves the app from that snapshot and refuses every change.
 - Admin functions: `create_view_link(note)`, `list_view_links()` (last 30 days), `revoke_view_link(id)`.
 
@@ -364,6 +369,7 @@ short-lived signed links.
 | `016_reorders` | "On order": `reorders`, `items_on_order`, `mark_item_ordered`, `clear_item_ordered` (Inward, or Slack through `slack-actions`) |
 | `015_service_role_grants` | What the scheduled sync (service role) may read, write and call |
 | `013_view_links` | Disposable view-only links: `view_links`, `create_view_link`, `list_view_links`, `revoke_view_link`, `claim_view_link`, `view_link_snapshot` |
+| `017_shared_view_links` | View-only links are shared (many viewers), last 1 to 72 hours (5 by default), ship-to details optional (off by default), `open_count` |
 
 All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
 everything), then `seed_products.sql`, then create the first admin (README).
@@ -377,7 +383,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 98, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 100, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.

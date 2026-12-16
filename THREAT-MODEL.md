@@ -24,9 +24,10 @@ handle live data.
 - P5 Admin (role `admin`, holds `manage_users`): trusted for everything, including users and permissions.
 - P6 ShipStation export / product-list CSV: data that a P4 imports; names, addresses and SKUs typed by third
   parties (event organisers, customers). Trusted for: nothing; treated as untrusted text.
-- P8 View-link holder: whoever opens a disposable view-only link first, with no login. Controls: the link token,
-  the browser key it is given, the URL hash. Trusted for: reading the snapshot (including ship-to details,
-  by an admin's choice when creating the link) until the link expires or is revoked; nothing else.
+- P8 View-link holder: anyone who has a shared view-only link (or, for links made before 017, whoever opened a
+  single-use link first), with no login. Controls: the link token, the browser key (single-use links), the URL
+  hash. Trusted for: reading the snapshot (ship-to details only if the admin ticked that option for the link)
+  until the link expires or is revoked; nothing else.
 - P7 ShipStation API and OHQ responses read by `shipstation-sync`: the same third-party text as P6, plus
   internal notes and event dates. Trusted for: nothing; treated as untrusted text.
 
@@ -117,15 +118,15 @@ handle live data.
   - I18 ShipStation is changed only by `note_changes` with `apply: true`, when `SHIPSTATION_ALLOW_WRITES=true`, only on open `CM-EP-` orders, only one custom field per order, never over text the function didn't write, and at most 10 orders per run. Enforced: `handler.ts` `handle`, `_shared/shipstation-ohq/sync.ts` `syncEventDates`, `custom-fields.ts` `planCustomFieldWrite`.
 - sinks: ShipStation `POST /orders/createorder`, `import_orders`, `set_order_event_dates`
 
-### S7 Disposable view-only links
-- paths: `supabase/migrations/013_view_links.sql`, `js/store.js` `ViewStore`, `js/app.js` `viewLinksCard`
+### S7 View-only links
+- paths: `supabase/migrations/013_view_links.sql`, `017_shared_view_links.sql`, `js/store.js` `ViewStore`, `js/app.js` `viewLinksCard`
 - reached by: P1, P8 (claim, snapshot); P5 (create, list, revoke)
-- input: link token and browser key (any string), the note text (admins)
+- input: link token and browser key (any string); the note text, hours (1 to 72) and the ship-to option (admins)
 - invariants:
   - I19 Only admins create, list and revoke links; nobody can read `view_links` directly. Enforced: `create_view_link`, `list_view_links`, `revoke_view_link` (`_require_perm('manage_users')`), RLS with no policies and no grants.
   - I20 The database never holds a usable link or browser key, only SHA-256 fingerprints. Enforced: `_view_hash`, `create_view_link`, `claim_view_link`.
-  - I21 A link is claimed at most once, atomically, and only before it expires (1 hour after creation) and while not revoked. Enforced: `claim_view_link` (single `UPDATE … WHERE claimed_at IS NULL`).
-  - I22 The snapshot needs the matching link and browser key, an unexpired and unrevoked link, and never includes `user_access` or any write. Enforced: `view_link_snapshot`; the app's `ViewStore` refuses every write method, and write RPCs need a signed-in user anyway (G1).
+  - I21 A link opens only before it expires (1 to 72 hours after creation, chosen by the admin) and while not revoked. A shared link (017) opens for anyone who has it; a single-use link (before 017) is claimed at most once, atomically. Enforced: `create_view_link` (hours checked), `claim_view_link` (single `UPDATE … WHERE (multi_use OR claimed_at IS NULL)`).
+  - I22 The snapshot needs the matching link (and browser key for single-use links), an opened, unexpired and unrevoked link; it includes ship-to details only when the link's `include_addresses` is set, and never includes `user_access` or any write. The app hides Export and refuses downloads in view mode. Enforced: `view_link_snapshot`; the app's `ViewStore` refuses every write method, and write RPCs need a signed-in user anyway (G1).
 - sinks: `view_link_snapshot` (reads every app table except the team list)
 
 ### S8 Scheduled sync and Slack alert

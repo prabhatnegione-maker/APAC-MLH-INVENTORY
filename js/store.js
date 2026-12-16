@@ -425,15 +425,18 @@
       return (data || []).find((r) => !(r.summary && r.summary.kind)) || null;
     }
     // Disposable view-only links (admins). The token comes back once, from create, and is never stored.
-    async createViewLink(note) { return check(await this.sb.rpc('create_view_link', { p_note: note || null })); }
+    async createViewLink(note, hours, includeAddresses) {
+      return check(await this.sb.rpc('create_view_link', { p_note: note || null, p_hours: hours || 5, p_include_addresses: !!includeAddresses }));
+    }
     async listViewLinks() { return check(await this.sb.rpc('list_view_links')); }
     async revokeViewLink(id) { check(await this.sb.rpc('revoke_view_link', { p_id: id })); }
   }
 
   // ------------------------------------------------------------ view-only link
-  // Someone opened a disposable link (#/view/<token>). No sign-in: the first browser to open it
-  // claims it and gets a key kept in this tab (sessionStorage, so a refresh still works but other
-  // tabs and browsers don't). Everything is read from one read-only snapshot; nothing can be changed.
+  // Someone opened a view-only link (#/view/<token>). No sign-in. A shared link (017) opens for anyone
+  // who has it until it expires or is revoked; an older single-use link gives the first browser a key.
+  // The session is kept in this tab (sessionStorage, so a refresh still works). Everything is read from
+  // one read-only snapshot; nothing can be changed or downloaded.
   const VIEW_KEY = 'apac-view-link';
   const VIEW_HASH = /^#\/?view\/([0-9a-f]{64})\/?$/i;
   const READ_ONLY = 'This is a view-only link, so nothing can be changed.';

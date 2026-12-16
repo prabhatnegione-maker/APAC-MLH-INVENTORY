@@ -25,7 +25,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Scrap**: write off outdated / damaged material, tracked separately from shipments
 - **On order**: mark a low item as ordered from its panel or from the **Monday Slack message** (button per item); it shows an **On order** badge until the stock is inwarded.
 - **History**: every entry, who made it and when. **Only admins can reverse entries.**
-- **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate; create **view-only links** to let someone look around without an account (read-only, includes ship-to addresses, works once, expires after 1 hour, can be revoked)
+- **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate; create **view-only links** to let people look around without an account (read-only with no downloads, any number of people can use the same link, lasts 1 to 72 hours with 5 as the default, shows ship-to addresses only if you tick it, can be revoked)
 - **Import items**: set up day-0 stock from a spreadsheet
 - **Settings → Appearance**: MLH colours (default), Dark, or Match my device; or tap the sun/moon button next to your name. Each person/device chooses their own.
 - **Physical count**: open any item → "Correct stock after a physical count"

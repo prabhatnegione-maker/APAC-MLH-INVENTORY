@@ -347,15 +347,15 @@ select length(:'tok') as token_length, (select count(*) from list_view_links()) 
 reset role;
 select count(*) as token_not_stored from view_links where token_hash = :'tok';                  -- 0: only the fingerprint is kept
 set role anon;
-select view_link_snapshot(:'tok', 'guess');                                                     -- expect error: not claimed / wrong key
+select view_link_snapshot(:'tok', 'guess');                                                     -- expect error: not opened yet
 select (claim_view_link(:'tok') ->> 'secret') as sec \gset
-select claim_view_link(:'tok');                                                                 -- expect error: already used
+select claim_view_link(:'tok') ->> 'secret' as second_browser;                                  -- '' (017: shared links open for everyone)
 select claim_view_link('not-a-real-link');                                                      -- expect error: expired/unknown
-select view_link_snapshot(:'tok', 'wrong-key');                                                 -- expect error: wrong browser key
 select jsonb_array_length(s -> 'stock') > 0 as has_stock, jsonb_array_length(s -> 'orders') > 0 as has_orders,
-       jsonb_array_length(s -> 'movements') > 0 as has_history, s ? 'addresses' as has_addresses,
+       jsonb_array_length(s -> 'movements') > 0 as has_history, jsonb_array_length(s -> 'addresses') = 0 as no_addresses,
        s ? 'team' as has_team, (s -> 'movements' -> 0 -> 'item' ->> 'sku') is not null as history_has_items
   from view_link_snapshot(:'tok', :'sec') s;                                                    -- t t t t f t
+select view_link_snapshot(:'tok', 'any-key') ->> 'include_addresses' as shared_needs_no_key;    -- false
 select create_view_link('x');                                                                   -- expect error: anon can't create
 select revoke_view_link(gen_random_uuid());                                                     -- expect error: anon can't revoke
 reset role;
@@ -368,7 +368,32 @@ reset role;
 set role anon;
 select view_link_snapshot(:'tok', :'sec');                                                      -- expect error: revoked
 reset role;
--- expiry: an unopened link stops working after its hour
+-- 017: hours, addresses option, open count, and older single-use links
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select create_view_link('too long', 73);                                                        -- expect error: 1 to 72 hours
+select create_view_link('too short', 0);                                                        -- expect error: 1 to 72 hours
+select (create_view_link('with addresses', 24, true) ->> 'token') as tok3 \gset
+select round(extract(epoch from (expires_at - created_at)) / 3600) as hours, include_addresses, multi_use
+  from list_view_links() where note = 'with addresses';                                         -- 24, t, t
+select round(extract(epoch from (expires_at - created_at)) / 3600) as default_hours, include_addresses
+  from list_view_links() where note = 'for finance';                                            -- 5, f
+reset role;
+set role anon;
+select claim_view_link(:'tok3') is not null as opened;
+select jsonb_array_length(view_link_snapshot(:'tok3', '') -> 'addresses') > 0 as has_addresses; -- t
+reset role;
+select open_count from view_links where token_hash = _view_hash(:'tok3');                       -- 1
+select open_count from view_links where token_hash = _view_hash(:'tok');                        -- 2
+update view_links set multi_use = false, claimed_at = null, secret_hash = null where token_hash = _view_hash(:'tok3');
+set role anon;
+select (claim_view_link(:'tok3') ->> 'secret') as sec3 \gset
+select claim_view_link(:'tok3');                                                                -- expect error: single-use link already used
+select view_link_snapshot(:'tok3', 'wrong-key');                                                -- expect error: wrong browser key
+select view_link_snapshot(:'tok3', :'sec3') is not null as single_use_still_works;              -- t
+reset role;
+-- expiry: an unopened link stops working once its time is up
 set role authenticated;
 select (create_view_link() ->> 'token') as tok2 \gset
 reset role;

@@ -3,6 +3,12 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-12-16
+- **Shared view-only links** (migration `017_shared_view_links`). A view-only link now works for any number of
+  people at once (for demos and the hackathon submission), for a time the admin picks (1, 5, 12 or 24 hours, or
+  3 days; 5 by default), until it expires or is revoked. Ship-to names, addresses and phone numbers are left out
+  unless the admin ticks **Include ship-to details**. Viewers can't download anything: Export is hidden in view
+  mode. The Team page shows whether each link is shared, whether it has ship-to details, and how often it was
+  opened. Links made before this stay single-use.
 - **Weekly low-stock message with "Mark as ordered"** (migration `016_reorders`, new server function
   `slack-actions`, Monday cron job). Mondays 10:05 IST the Slack bot lists items that are low or out of stock and
   not on order; **Mark as ordered** (with **Undo**) records who ordered it, and the item stays off the list until

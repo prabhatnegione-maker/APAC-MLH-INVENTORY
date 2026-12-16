@@ -84,6 +84,7 @@
   }
 
   function download(filename, text) {
+    if (store && store.mode === 'view') return toast('Downloads are turned off on view-only links.');
     const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -419,7 +420,7 @@
           <label class="check"><input type="checkbox" id="arch"> Show archived</label>
           <span class="spacer"></span>
           <span id="count" style="color:var(--text-3);font-size:13px"></span>
-          <button class="btn sm" id="export">${ICON.download}Export</button>
+          ${store.mode === 'view' ? '' : `<button class="btn sm" id="export">${ICON.download}Export</button>`}
         </div>
         <div class="table-wrap"><table>
           <thead><tr><th>Item</th><th>Category</th><th class="num">On hand</th><th class="num">Reorder at</th><th>Status</th><th>Last activity</th></tr></thead>
@@ -464,7 +465,7 @@
     $('#status').onchange = (e) => { f.status = e.target.value; draw(); };
     $('#arch').onchange = (e) => { f.archived = e.target.checked; draw(); };
     if ($('#add-item')) $('#add-item').onclick = () => openItemForm(f.cat);
-    $('#export').onclick = () => download(`inventory-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
+    if ($('#export')) $('#export').onclick = () => download(`inventory-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
       { label: 'Item code', value: 'sku' }, { label: 'Name', value: 'name' },
       { label: 'Category', value: (i) => catLabel(i.category) }, { label: 'Model number', value: 'model_number' },
       { label: 'Unit', value: 'unit' }, { label: 'On hand', value: 'on_hand' }, { label: 'Out at events', value: 'out_at_events' },
@@ -1664,7 +1665,7 @@
           <select class="select" id="type"><option value="">All entry types</option>${Object.entries(L.TYPES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
           <input class="input" type="date" id="from" title="From date"> <span style="color:var(--text-3)">to</span> <input class="input" type="date" id="to" title="To date">
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
-          <button class="btn sm" id="export">${ICON.download}Export</button>
+          ${store.mode === 'view' ? '' : `<button class="btn sm" id="export">${ICON.download}Export</button>`}
         </div>
         <div class="table-wrap"><table>
           <thead><tr><th>When</th><th>Item</th><th>Type</th><th class="num">Change</th><th class="num">Balance</th><th>Order / ref.</th><th>Reason / note</th><th>By</th>${admin ? '<th></th>' : ''}</tr></thead>
@@ -1722,7 +1723,7 @@
     $('#type').onchange = (e) => { f.type = e.target.value; load(); };
     $('#from').onchange = (e) => { f.from = e.target.value; load(); };
     $('#to').onchange = (e) => { f.to = e.target.value; load(); };
-    $('#export').onclick = () => download(`stock-history-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
+    if ($('#export')) $('#export').onclick = () => download(`stock-history-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(filtered(), [
       { label: 'Entry #', value: 'id' }, { label: 'Date', value: (m) => fmtDate(m.created_at) },
       { label: 'Item code', value: (m) => m.item && m.item.sku }, { label: 'Item', value: (m) => m.item && m.item.name },
       { label: 'Type', value: (m) => typeLabel(m.type) }, { label: 'Change', value: 'qty_change' }, { label: 'Balance after', value: 'balance_after' },
@@ -1869,28 +1870,31 @@
     }));
   }
 
-  // ---------- Disposable view-only links (admins, on the Team page)
-  const viewLinkStatus = (l) => l.claimed_at ? `<span class="badge low">Opened ${esc(fmtTime(l.claimed_at))}</span>`
-    : '<span class="badge ok">Not opened yet</span>';
+  // ---------- View-only links (admins, on the Team page): shared, 1 to 72 hours, ship-to details optional
+  const viewLinkStatus = (l) => !l.claimed_at ? '<span class="badge ok">Not opened yet</span>'
+    : l.multi_use ? `<span class="badge plain">Opened ${Number(l.open_count) || 1} time${Number(l.open_count) === 1 ? '' : 's'}</span><div class="sub-line">last ${esc(fmtTime(l.last_seen_at || l.claimed_at))}</div>`
+      : `<span class="badge low">Opened ${esc(fmtTime(l.claimed_at))}</span>`;
+  const viewLinkKind = (l) => `${l.multi_use ? 'Shared' : 'Single use'} · ${l.include_addresses ? '<b>with ship-to details</b>' : 'no ship-to details'}`;
   const viewLinkLive = (l) => !l.revoked_at && new Date(l.expires_at) > new Date();
   const minutesLeft = (l) => Math.max(1, Math.ceil((new Date(l.expires_at) - Date.now()) / 60000));
+  const timeLeft = (l) => { const m = minutesLeft(l); return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`; };
   function viewLinksCard(all) {
     // Only links that still work; revoked and expired ones drop off the list.
     const links = all.filter(viewLinkLive);
     return `<div class="card" style="margin-top:16px">
       <div class="card-head"><h2>View-only links</h2><button class="btn sm primary" id="new-view-link">${ICON.plus}Create view-only link</button></div>
       <div class="card-pad" style="padding-bottom:4px">
-        <p class="setup-note" style="margin:0">Let someone look around the app without an account. They see everything here <b>including ship-to addresses</b>, but not the team list or photos, and they can't change anything.
-          Each link works <b>once</b>: the first browser to open it can use it until it expires <b>1 hour</b> after you create it. Anyone else who opens it is turned away.</p>
+        <p class="setup-note" style="margin:0">Let people look around the app without an account, for example for a demo. Anyone with the link can open it, as many people as you like, until it expires (you choose <b>1 to 72 hours</b>, 5 by default) or you revoke it.
+          They can't change, delete or download anything, and they don't see the team list or photos. Ship-to names, addresses and phone numbers are shown <b>only if you tick that option</b> for the link.</p>
       </div>
       <div class="section-title" style="margin:12px 20px 8px">Live links (${links.length})</div>
       ${links.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Created</th><th>For</th><th>Status</th><th>Works until</th><th></th></tr></thead>
         <tbody>${links.map((l) => `<tr>
           <td><div class="main-line">${esc(fmtDate(l.created_at))}</div><div class="sub-line">${esc(l.created_by_email || '')}</div></td>
-          <td class="wrap">${esc(l.note || '—')}</td>
+          <td class="wrap"><div class="main-line">${esc(l.note || '—')}</div><div class="sub-line">${viewLinkKind(l)}</div></td>
           <td>${viewLinkStatus(l)}</td>
-          <td><div class="main-line">${esc(fmtTime(l.expires_at))}</div><div class="sub-line">${minutesLeft(l)} min left</div></td>
+          <td><div class="main-line">${esc(fmtTime(l.expires_at))}</div><div class="sub-line">${timeLeft(l)}</div></td>
           <td style="text-align:right"><button class="btn sm danger" data-revoke-link="${esc(l.id)}">Revoke now</button></td></tr>`).join('')}</tbody>
       </table></div>` : '<p class="hint" style="margin:0 20px 16px;color:var(--text-3);font-size:13px">No live links. Revoked and expired links stop working and drop off this list.</p>'}
     </div>`;
@@ -1901,10 +1905,13 @@
     nb.onclick = () => openModal({
       title: 'Create view-only link', submitLabel: 'Create link',
       body: `<div class="field" style="margin:0"><label>Who is it for? <span class="hint">(optional, only you and other admins see this)</span></label>
-        <input class="input" name="note" maxlength="200" placeholder="e.g. Finance team review"></div>
-        <p class="setup-note" style="margin:12px 0 0">The link shows everything, including ship-to names, addresses and phone numbers. It works once and expires 1 hour after you create it.</p>`,
+        <input class="input" name="note" maxlength="200" placeholder="e.g. Hackathon demo"></div>
+        <div class="field" style="margin:12px 0 0"><label>Works for</label>
+          <select class="select" name="hours" style="width:100%"><option value="1">1 hour</option><option value="5" selected>5 hours</option><option value="12">12 hours</option><option value="24">24 hours</option><option value="72">3 days</option></select></div>
+        <label class="check" style="margin-top:12px"><input type="checkbox" name="addr"> Include ship-to names, addresses and phone numbers</label>
+        <p class="setup-note" style="margin:12px 0 0">Anyone with the link can view the app, as many people as you like, until it expires or you revoke it. They can't change, delete or download anything. Leave ship-to details off if the link will be shared widely.</p>`,
       onSubmit: async (fd) => {
-        const r = await store.createViewLink(String(fd.get('note') || '').trim());
+        const r = await store.createViewLink(String(fd.get('note') || '').trim(), Number(fd.get('hours')) || 5, fd.get('addr') === 'on');
         const url = `${location.origin}${location.pathname}#/view/${r.token}`;
         refresh();
         openModal({
@@ -1913,7 +1920,7 @@
             <div class="field" style="margin:0"><label>Link</label>
               <div style="display:flex;gap:8px"><input class="input mono" id="vl-url" readonly value="${esc(url)}" style="flex:1;min-width:0">
               <button type="button" class="btn primary" id="vl-copy">${ICON.copy || ''}Copy</button></div>
-              <span class="hint">Works once, until ${esc(fmtTime(r.expires_at))}. Whoever opens it first gets in; it won't open for anyone after them.</span></div>`,
+              <span class="hint">Anyone with it can view the app until ${esc(fmtTime(r.expires_at))}${r.include_addresses ? ', including ship-to details' : ''}. Revoke it on this page to stop it sooner.</span></div>`,
           onMount: (m) => {
             $('#vl-copy', m).onclick = () => copyText(url, 'Link copied');
             const inp = $('#vl-url', m); inp.onfocus = () => inp.select();
