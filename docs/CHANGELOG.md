@@ -3,6 +3,11 @@
 Newest first. Database changes list the migration that applies them to the live project.
 
 ## 2026-12-16
+- **Weekly low-stock message with "Mark as ordered"** (migration `016_reorders`, new server function
+  `slack-actions`, Monday cron job). Mondays 10:05 IST the Slack bot lists items that are low or out of stock and
+  not on order; **Mark as ordered** (with **Undo**) records who ordered it, and the item stays off the list until
+  stock is inwarded or 3 weeks pass. The app shows an **On order** badge and filter, and people with Inward
+  permission can mark or clear it from the item panel.
 - **Automatic ShipStation sync every 6 hours and a daily Slack "orders to ship" message** (migration
   `014_scheduled_sync`, new server function `scheduled-sync`, scheduler in `supabase/cron.sql`). Orders should
   ship 10 days before the event: the Orders page shows each Hack Day pack's **ship-by** date, a **Ship now**

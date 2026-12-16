@@ -32,9 +32,11 @@
   const catLabel = (c) => L.CATEGORIES[c] || c;
   const typeLabel = (t) => L.TYPES[t] || t;
   const STATUS_LABEL = { ok: 'In stock', low: 'Low stock', out: 'Out of stock' };
+  const onOrderBadge = (i) => !i.on_order ? ''
+    : ` <span class="badge ${i.on_order.overdue ? 'low' : 'plain'} on-order" title="Marked as ordered ${esc(fmtDay(i.on_order.ordered_at))} by ${esc(i.on_order.ordered_by)}">${i.on_order.overdue ? 'On order 3+ wks' : 'On order'}</span>`;
   const statusBadge = (i) => i.is_active === false
     ? '<span class="badge plain">Archived</span>'
-    : `<span class="badge ${i.status}">${STATUS_LABEL[i.status]}</span>`;
+    : `<span class="badge ${i.status}">${STATUS_LABEL[i.status]}</span>${onOrderBadge(i)}`;
   const typeBadge = (t) => `<span class="badge plain t-${t}">${esc(typeLabel(t))}</span>`;
   const signed = (n) => n > 0 ? `<span class="plus">+${fmtN(n)}</span>` : `<span class="minus">−${fmtN(-n)}</span>`;
 
@@ -412,6 +414,7 @@
             <option value="low">Low stock</option><option value="out">Out of stock</option><option value="ok">In stock</option>
             <option value="instock">Has stock on hand</option>
             <option value="away">Out at events</option>
+            <option value="onorder">On order</option>
           </select>
           <label class="check"><input type="checkbox" id="arch"> Show archived</label>
           <span class="spacer"></span>
@@ -434,6 +437,7 @@
         if (['low', 'out', 'ok'].includes(f.status) && i.status !== f.status) return false;
         if (f.status === 'away' && !(i.out_at_events > 0)) return false;
         if (f.status === 'instock' && !(i.on_hand > 0)) return false;
+        if (f.status === 'onorder' && !i.on_order) return false;
         const hay = [i.name, i.sku, i.model_number, i.notes, catLabel(i.category)].join(' ').toLowerCase();
         return terms.every((t) => hay.includes(t));
       });
@@ -759,6 +763,11 @@
         <div class="big-stock"><span class="n">${fmtN(i.on_hand)}</span><span style="color:var(--text-3)">${esc(i.unit)} in the warehouse</span><span style="margin-left:auto">${statusBadge(i)}</span></div>
         ${i.out_at_events ? `<div class="avail" style="margin:-6px 0 16px"><div><div class="label">Out at events</div><div class="val">${fmtN(i.out_at_events)} ${esc(i.unit)}</div></div>
           ${can('inward') ? `<a class="btn sm" href="#/inward?item=${q}&source=${encodeURIComponent(L.EVENT_RETURN)}">Record return</a>` : ''}</div>` : ''}
+        ${i.on_order ? `<div class="setup-note on-order-note" style="font-size:13px"><b>On order</b> since ${esc(fmtDay(i.on_order.ordered_at))}, marked by ${esc(i.on_order.ordered_by)}.
+            ${i.on_order.overdue ? 'Still not delivered after 3 weeks. ' : ''}It clears itself when stock for this item is inwarded.
+            ${can('inward') ? '<button type="button" class="btn sm" id="clear-ordered" style="margin-left:6px">Not on order</button>' : ''}</div>`
+          : i.is_active && i.status !== 'ok' && can('inward') ? `<div class="setup-note on-order-note" style="font-size:13px">${i.status === 'out' ? 'Out of stock' : 'Running low'}. Placed an order with the supplier?
+            <button type="button" class="btn sm primary" id="mark-ordered" style="margin-left:6px">Mark as ordered</button></div>` : ''}
         <div class="row-actions">
           ${i.is_active && can('ship') ? `<a class="btn primary" href="#/ship?item=${q}">${ICON.ship}Pack & ship</a>` : ''}
           ${i.is_active && can('inward') ? `<a class="btn" href="#/inward?item=${q}">${ICON.inward}Inward</a>` : ''}
@@ -790,6 +799,17 @@
     ov.onclick = close;
     $('[data-close]', d).onclick = close;
     $$('a.btn', d).forEach((a) => a.addEventListener('click', close));
+    const mo = $('#mark-ordered', d), co = $('#clear-ordered', d);
+    if (mo) mo.onclick = async () => {
+      mo.disabled = true;
+      try { const r = await store.markOrdered(i.id); toast(r && r.status === 'already' ? `Already on order (marked by ${r.ordered_by})` : 'Marked as ordered'); close(); refresh(); openItem(i.id); }
+      catch (e) { mo.disabled = false; toast(e.message, 'error'); }
+    };
+    if (co) co.onclick = async () => {
+      co.disabled = true;
+      try { await store.clearOrdered(i.id); toast('No longer on order'); close(); refresh(); openItem(i.id); }
+      catch (e) { co.disabled = false; toast(e.message, 'error'); }
+    };
 
     // Stock history is only loaded when someone asks for it.
     const histBtn = $('#hist-toggle', d), histBox = $('#hist-box', d);

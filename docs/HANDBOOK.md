@@ -242,6 +242,23 @@ Deno and the Node tests both run it).
 - **Slack setup:** a Slack app with an *Incoming Webhook* for the channel; its URL goes in the Supabase secret
   `SLACK_WEBHOOK_URL` (only `https://hooks.slack.com/services/…` is accepted). Until then runs record
   `slack: not_configured` in `sync_runs.summary`. `APP_URL` (optional) changes the link in the message.
+### Weekly low-stock message and "On order"
+
+- **Mondays 10:05 IST** the same bot posts the items that are **low or out of stock and not on order**
+  (`scheduled-sync` with `{"low_stock": true}`, cron job `apac-slack-low-stock`), each with a
+  **Mark as ordered** button. Nothing is posted when there's nothing to order.
+- **Mark as ordered** (Slack) records who clicked (`reorders`, *name (Slack)*) and swaps the button for
+  **Undo** with "Marked as ordered by @person" in the message. If someone already marked it, the message says
+  who. The click goes to the server function `slack-actions` (Slack's *Interactivity* request URL
+  `https://jycrhomjigeyyhfwrklx.supabase.co/functions/v1/slack-actions`), which only acts on requests signed
+  with the Slack app's signing secret (Supabase secret `SLACK_SIGNING_SECRET`) in the last 5 minutes.
+- **In the app:** low items show a **Mark as ordered** button in the item panel (Inward permission), items on
+  order show an **On order** badge (who and when in the tooltip and panel) with a **Not on order** button, and
+  Inventory has an **On order** filter (`mark_item_ordered`, `clear_item_ordered`, view `items_on_order`).
+- **When it clears:** as soon as stock for the item is **inwarded** (any inward except an event return). If
+  nothing arrives within **3 weeks** it comes back in the Monday message flagged "still not delivered", and
+  the badge reads **On order 3+ wks**; marking it again starts a new order.
+
 - **Security:** the scheduler sends a random secret kept only in Supabase Vault (`scheduled_sync_secret`);
   `scheduled-sync` checks it with `cron_secret_ok` before doing anything, and runs with the service role, which
   `_require_perm` lets through (migration 014). Change the secret by updating it in Vault: the scheduler and
@@ -344,6 +361,8 @@ short-lived signed links.
 | `011_audit_fixes` | editing a user keeps them deactivated; deleting orders is admin-only (security audit 2026-12-14) |
 | `012_order_event_dates` | ShipStation order id, OHQ event id, event dates and OHQ event status on orders; `order_summary.event_date_changed` and `event_cancelled`; `set_order_event_dates` |
 | `014_scheduled_sync` | `orders.shipstation_seen_at`, `mark_shipstation_seen`, `app_settings` (`ship_lead_days` = 10), `sync_runs`, `cron_secret_ok`, service role passes `_require_perm`; the scheduler itself is `supabase/cron.sql` |
+| `016_reorders` | "On order": `reorders`, `items_on_order`, `mark_item_ordered`, `clear_item_ordered` (Inward, or Slack through `slack-actions`) |
+| `015_service_role_grants` | What the scheduled sync (service role) may read, write and call |
 | `013_view_links` | Disposable view-only links: `view_links`, `create_view_link`, `list_view_links`, `revoke_view_link`, `claim_view_link`, `view_link_snapshot` |
 
 All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
@@ -358,7 +377,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 92, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 98, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.
@@ -368,6 +387,7 @@ Always test on a local copy before touching the live database.
   `stock_levels` lists them differently.)
 - `tests/admin-users.test.ts` — the edge function (run with bun / deno).
 - `node --test tests/scheduled-sync.test.ts` — the ship-by rule, the Slack message and the scheduled sync.
+- `node --test tests/low-stock.test.ts` — the weekly low-stock message, its buttons and Slack's signature check.
 - `node --test tests/shipstation-ohq.test.ts tests/shipstation-sync.test.ts` — the ShipStation / OHQ code and the
   `shipstation-sync` function, against fake ShipStation, OHQ and database (Node 22.18+, or `bun test`).
 - Browser checks were done with Playwright against demo mode (open `index.html` with empty keys) at

@@ -225,6 +225,23 @@ assert.ok(!L.PERMISSIONS.some((p) => p[0] === 'manage_items'));
   assert.strictEqual(L.needsShipping(ord({ event_date: null }), '2026-12-20'), false);
   assert.strictEqual(L.needsShipping(ord(), '2026-12-11', 15), true);                       // lead time from the setting
 }
+// on order: marked, kept until stock is inwarded (not by an event return), cleared by Undo, overdue after 3 weeks
+{
+  const st = L.emptyState();
+  const it = L.createItem(st, { sku: 'OO-1', name: 'Tape', category: 'consumables', reorder_level: '5', opening_qty: '2' }, ctx).item;
+  assert.strictEqual(L.markOrdered(st, it.id, ctx).status, 'marked');
+  assert.strictEqual(L.markOrdered(st, it.id, ctx).status, 'already');
+  assert.strictEqual(L.onOrderMap(st).get(it.id).ordered_by, 'staff');
+  assert.strictEqual(L.clearOrdered(st, it.id, ctx), true);
+  assert.strictEqual(L.onOrderMap(st).has(it.id), false);
+  L.markOrdered(st, it.id, ctx);
+  L.recordMovement(st, { item_id: it.id, type: 'inward', quantity: 10, reason: 'Purchase order', reference: 'PO-1' }, ctx);
+  assert.strictEqual(L.onOrderMap(st).has(it.id), false);                    // delivered
+  assert.strictEqual(L.markOrdered(st, it.id, ctx).status, 'marked');        // a new order
+  const later = new Date(Date.parse(st.reorders.at(-1).ordered_at) + 22 * 86400000).toISOString();
+  assert.strictEqual(L.onOrderMap(st, later).get(it.id).overdue, true);
+  throws(() => L.markOrdered(st, 'nope', ctx), /doesn't exist/);
+}
 // sample data is consistent
 const demo = L.sampleState('demo');
 assert.ok(L.stockLevels(demo).every((i) => i.on_hand >= 0));

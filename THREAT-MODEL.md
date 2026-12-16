@@ -138,6 +138,16 @@ handle live data.
   - I25 Slack gets order numbers, event names, dates and counts only (escaped for Slack), and only to a `https://hooks.slack.com/services/` URL from a Supabase secret. Enforced: `alerts.ts` `slackMessage`, `handleScheduled` `SLACK_HOOK`.
 - sinks: `import_orders`, `mark_shipstation_seen`, `set_order_event_dates`, `sync_runs`, Slack webhook
 
+### S9 Slack buttons (slack-actions)
+- paths: `supabase/functions/slack-actions/*.ts`, `supabase/functions/_shared/shipstation-ohq/low-stock.ts`, migration `016_reorders.sql`
+- reached by: P1 (public URL, `verify_jwt` off); Slack on behalf of anyone in the channel
+- input: form body with `payload` (button, item id, Slack user, message, `response_url`), Slack signature headers
+- invariants:
+  - I26 Nothing happens unless the request is signed with `SLACK_SIGNING_SECRET` and is under 5 minutes old (constant-time compare). Enforced: `slack-actions/handler.ts` `slackSignatureOk`.
+  - I27 A click can only mark or clear "on order" for one active item (UUID checked); it never changes stock. Enforced: `handleAction`, `mark_item_ordered`, `clear_item_ordered`.
+  - I28 Replies go only to Slack's own `https://hooks.slack.com/` response URL. Enforced: `handleAction` `RESPONSE_URL`.
+- sinks: `mark_item_ordered`, `clear_item_ordered`, Slack response_url
+
 ### S5 Browser app
 - paths: `index.html`, `js/*.js`, `css/*.css`
 - reached by: P1 (loads the page), P3, P4, P5; renders data from P4 and P6

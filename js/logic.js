@@ -849,7 +849,43 @@
     return !!by && today >= by;
   }
 
+  // ---------- on order (same rules as the reorders table / items_on_order view in the database)
+  // Someone marked a low-stock item as ordered. It stays on order until stock for it is inwarded (an event
+  // return doesn't count) or someone clears it; after 21 days without a delivery it is "overdue".
+  const REORDER_OVERDUE_DAYS = 21;
+  function deliveredSince(state, itemId, since) {
+    return state.movements.some((m) => m.item_id === itemId && m.type === 'inward' && m.created_at > since && m.reason !== EVENT_RETURN);
+  }
+  function onOrderMap(state, nowIso = new Date().toISOString()) {
+    const out = new Map();
+    for (const r of state.reorders || []) {
+      if (r.cleared_at || deliveredSince(state, r.item_id, r.ordered_at)) continue;
+      out.set(r.item_id, { ordered_at: r.ordered_at, ordered_by: r.ordered_by, overdue: Date.parse(nowIso) - Date.parse(r.ordered_at) > REORDER_OVERDUE_DAYS * 86400000 });
+    }
+    return out;
+  }
+  function markOrdered(state, itemId, ctx) {
+    const item = state.items.find((i) => i.id === itemId && i.is_active);
+    if (!item) throw new InventoryError('That item doesn\'t exist or is archived.');
+    if (!state.reorders) state.reorders = [];
+    const now = ctx.now();
+    for (const r of state.reorders) if (r.item_id === itemId && !r.cleared_at && deliveredSince(state, itemId, r.ordered_at)) { r.cleared_at = now; r.cleared_by = 'delivered'; }
+    const open = state.reorders.find((r) => r.item_id === itemId && !r.cleared_at);
+    const current = onOrderMap(state, now).get(itemId);
+    if (open && current && !current.overdue) return { status: 'already', ordered_at: open.ordered_at, ordered_by: open.ordered_by };
+    if (open) { open.cleared_at = now; open.cleared_by = 'ordered again'; }
+    const r = { id: ctx.newId(), item_id: itemId, ordered_at: now, ordered_by: ctx.user, source: 'app', cleared_at: null, cleared_by: null };
+    state.reorders.push(r);
+    return { status: 'marked', ordered_at: r.ordered_at, ordered_by: r.ordered_by };
+  }
+  function clearOrdered(state, itemId, ctx) {
+    let found = false;
+    for (const r of state.reorders || []) if (r.item_id === itemId && !r.cleared_at) { r.cleared_at = ctx.now(); r.cleared_by = ctx.user; found = true; }
+    return found;
+  }
+
   return {
+    REORDER_OVERDUE_DAYS, onOrderMap, markOrdered, clearOrdered,
     DEFAULT_SHIP_LEAD_DAYS, shipByDate, needsShipping,
     CATEGORIES, CATEGORY_HINTS, RETURNABLE_CATEGORY, TYPES, BATCH_TYPES,
     INWARD_SOURCES, REF_REQUIRED_SOURCES, EVENT_RETURN, SCRAP_REASONS, UNITS,

@@ -23,6 +23,7 @@ A simple web dashboard to run the warehouse: what's on the shelves, what goes ou
 - **Packing & shipping**: one order number, many items. Picks material off the shelf and deducts it. Choose an imported order to fill in what's left to pack and link the stock to that order. Packing several orders shows arrows between them and one combined **pick list**.
 - **Inward**: material arriving from a **Purchase order**, a **Return order**, or an **Event return** (event supplies coming back)
 - **Scrap**: write off outdated / damaged material, tracked separately from shipments
+- **On order**: mark a low item as ordered from its panel or from the **Monday Slack message** (button per item); it shows an **On order** badge until the stock is inwarded.
 - **History**: every entry, who made it and when. **Only admins can reverse entries.**
 - **Team** (admins): add people, choose their role and permissions, reset passwords, deactivate; create **view-only links** to let someone look around without an account (read-only, includes ship-to addresses, works once, expires after 1 hour, can be revoked)
 - **Import items**: set up day-0 stock from a spreadsheet

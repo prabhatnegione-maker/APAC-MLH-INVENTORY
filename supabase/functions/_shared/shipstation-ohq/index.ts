@@ -12,3 +12,4 @@ export {
   type PullOrdersOptions, type CheckDatesOptions, type SyncOptions, type SyncResult, type SyncOutcome
 } from "./sync.ts";
 export { dueOrders, slackMessage, addDays, daysBetween, type AlertOrder, type DueOrder, type DueReport } from "./alerts.ts";
+export { itemsToOrder, lowStockMessage, updateItemBlock, markButton, undoButton, ITEM_BLOCK, ORDERED_MARK, MAX_ITEMS, type StockRow, type OnOrderRow } from "./low-stock.ts";

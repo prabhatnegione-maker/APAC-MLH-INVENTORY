@@ -406,3 +406,53 @@ select count(*) from app_settings;                                              
 select count(*) from sync_runs;                                                                -- expect error: anon
 reset role;
 select cron_secret_ok('anything') as no_vault_no_entry;                                        -- f
+
+-- ---------- 016: on order (reorders) ----------
+\echo '--- on order'
+select id as kb from items where sku = 'PZ-KB-120' \gset
+select id as ban from items where sku = 'EV-BAN' \gset
+select id as stk from items where sku = 'PR-STK' \gset
+set role authenticated;
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select mark_item_ordered(:'kb');                                                              -- expect error: needs Inward
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+set request.jwt.claims = '{"email":"staff@example.com"}';
+select mark_item_ordered(:'kb', 'someone else') ->> 'ordered_by' as first_by;                -- staff@example.com (p_by ignored for people)
+select mark_item_ordered(:'kb') ->> 'status' as again;                                        -- already
+select count(*) as on_order from items_on_order;                                              -- 1
+select clear_item_ordered(:'kb') as undone;                                                   -- t
+select count(*) as on_order_after from items_on_order;                                        -- 0
+select mark_item_ordered(:'kb') ->> 'status' as marked_again;                                 -- marked
+-- an event return isn't a delivery; a purchase inward is
+select count(*) from record_batch('inward', jsonb_build_array(jsonb_build_object('item_id',:'ban','quantity',1)), 'Event return', 'ORD-1');
+select mark_item_ordered(:'ban') ->> 'status' as ban_marked;
+select count(*) from record_batch('inward', jsonb_build_array(jsonb_build_object('item_id',:'ban','quantity',1)), 'Event return', 'ORD-1');
+select exists (select 1 from items_on_order where item_id = :'ban') as still_on_order_after_return;   -- t
+select count(*) from record_batch('inward', jsonb_build_array(jsonb_build_object('item_id',:'kb','quantity',3)), 'Purchase order', 'PO-77', 'Logitech');
+select exists (select 1 from items_on_order where item_id = :'kb') as kb_still_on_order;      -- f: delivered
+select mark_item_ordered(:'kb') ->> 'status' as kb_new_order;                                 -- marked (the delivered one is closed)
+select mark_item_ordered(gen_random_uuid());                                                 -- expect error: no such item
+insert into reorders (item_id, ordered_by, source) values (:'kb', 'x', 'app');               -- expect error: read-only
+-- three weeks and still nothing: overdue, and marking again starts a new order
+reset role;
+update reorders set ordered_at = now() - interval '22 days' where item_id = :'ban' and cleared_at is null;
+set role authenticated;
+select overdue from items_on_order where item_id = :'ban';                                    -- t
+select mark_item_ordered(:'ban') ->> 'status' as ban_reordered;                               -- marked
+select overdue as overdue_now from items_on_order where item_id = :'ban';                     -- f
+-- Slack (service role) passes the person's name
+set request.jwt.claim.sub = '';
+set request.jwt.claims = '{"role":"service_role"}';
+select clear_item_ordered(:'ban', 'Asha (Slack)') as slack_undo;                              -- t
+select mark_item_ordered(:'ban', 'Asha (Slack)') ->> 'ordered_by' as slack_by;                -- Asha (Slack)
+reset role;
+select source, cleared_by from reorders where item_id = :'ban' order by id;                   -- app/ordered again, app/Asha (Slack), slack/null
+set role authenticated;
+set request.jwt.claims = '{"role":"service_role"}';
+select mark_item_ordered(:'stk');                                                             -- expect error: who is missing
+reset role;
+set role anon;
+select mark_item_ordered(:'stk', 'x');                                                        -- expect error: anon
+select count(*) from items_on_order;                                                          -- expect error: anon
+reset role;

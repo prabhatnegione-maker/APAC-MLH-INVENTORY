@@ -85,7 +85,12 @@
     _save() { try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); } catch (e) { /* storage unavailable */ } }
     async init() { return this.user; }
     async signOut() {}
-    async listStock() { return L.stockLevels(this.state).sort((a, b) => a.name.localeCompare(b.name)); }
+    async listStock() {
+      const onOrder = L.onOrderMap(this.state);
+      return L.stockLevels(this.state).map((i) => ({ ...i, on_order: onOrder.get(i.id) || null })).sort((a, b) => a.name.localeCompare(b.name));
+    }
+    async markOrdered(itemId) { const r = L.markOrdered(this.state, itemId, this.ctx); this._save(); return r; }
+    async clearOrdered(itemId) { const r = L.clearOrdered(this.state, itemId, this.ctx); this._save(); return r; }
     async listMovements(opts = {}) {
       const items = new Map(this.state.items.map((i) => [i.id, i]));
       const list = filterMovements(this.state.movements, opts)
@@ -284,8 +289,16 @@
     }
     async signOut() { await this.sb.auth.signOut(); this.user = null; this.isAdmin = false; this.access = null; }
     async listStock() {
-      return check(await this.sb.from('stock_levels').select('*').order('name'));
+      const [stock, onOrder] = await Promise.all([
+        this.sb.from('stock_levels').select('*').order('name'),
+        this.sb.from('items_on_order').select('item_id, ordered_at, ordered_by, overdue').limit(5000),
+      ]);
+      const orders = new Map((onOrder.error ? [] : onOrder.data).map((o) => [o.item_id, o]));
+      return check(stock).map((i) => ({ ...i, on_order: orders.get(i.id) || null }));
     }
+    // "On order": marked here or from the weekly Slack message; clears itself when stock is inwarded.
+    async markOrdered(itemId) { return check(await this.sb.rpc('mark_item_ordered', { p_item_id: itemId })); }
+    async clearOrdered(itemId) { return check(await this.sb.rpc('clear_item_ordered', { p_item_id: itemId })); }
     async listMovements(opts = {}) {
       let q = this.sb.from('movements').select('*, item:items(name, sku, unit, category)')
         .order('created_at', { ascending: false }).order('id', { ascending: false })
@@ -407,9 +420,9 @@
       const { data } = await this.sb.from('app_settings').select('key, value');
       return Object.fromEntries((data || []).map((r) => [r.key, r.value]));
     }
-    async lastSyncRun() {
-      const { data } = await this.sb.from('sync_runs').select('started_at, finished_at, ok, error').order('started_at', { ascending: false }).limit(1);
-      return data && data[0] ? data[0] : null;
+    async lastSyncRun() {   // the last ShipStation sync (not the weekly low-stock post)
+      const { data } = await this.sb.from('sync_runs').select('started_at, finished_at, ok, error, summary').order('started_at', { ascending: false }).limit(10);
+      return (data || []).find((r) => !(r.summary && r.summary.kind)) || null;
     }
     // Disposable view-only links (admins). The token comes back once, from create, and is never stored.
     async createViewLink(note) { return check(await this.sb.rpc('create_view_link', { p_note: note || null })); }
@@ -488,7 +501,7 @@
   ['createItem', 'updateItem', 'setItemActive', 'recordMovement', 'recordBatch', 'reverseMovement', 'importItems', 'addProduct',
     'removeProduct', 'importProducts', 'importOrders', 'matchSku', 'setOrderStatus', 'deleteOrder', 'shipstation', 'setItemPhoto',
     'removeItemPhoto', 'createUser', 'setUserAccess', 'setUserActive', 'resetPassword', 'changeMyPassword',
-    'createViewLink', 'listViewLinks', 'revokeViewLink'].forEach((m) => {
+    'createViewLink', 'listViewLinks', 'revokeViewLink', 'markOrdered', 'clearOrdered'].forEach((m) => {
     ViewStore.prototype[m] = async function () { throw new Error(READ_ONLY); };
   });
 
