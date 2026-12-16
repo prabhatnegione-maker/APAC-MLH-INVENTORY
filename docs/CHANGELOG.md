@@ -6,7 +6,8 @@ Newest first. Database changes list the migration that applies them to the live 
 - **Disposable view-only links** (migration `013_view_links`). Admins create a link on the Team page and copy
   it; the first browser to open it can look around everything (including ship-to addresses, but not the team
   list or photos) without an account and can't change anything. It works once and expires 1 hour after it
-  was created; admins can revoke it any time. Only fingerprints of links are stored.
+  was created; admins see the live links with minutes left and can **revoke** any of them early. Only
+  fingerprints of links are stored.
 - ShipStation sync went live (PR #1 merged, `shipstation-sync` deployed, migration 012 applied).
 
 ## 2026-12-15

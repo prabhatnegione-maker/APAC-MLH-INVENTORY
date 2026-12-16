@@ -1834,27 +1834,29 @@
   }
 
   // ---------- Disposable view-only links (admins, on the Team page)
-  const viewLinkStatus = (l) => l.revoked_at ? '<span class="badge plain">Revoked</span>'
-    : new Date(l.expires_at) <= new Date() ? '<span class="badge plain">Expired</span>'
-    : l.claimed_at ? `<span class="badge low">Opened ${esc(fmtTime(l.claimed_at))}</span>`
+  const viewLinkStatus = (l) => l.claimed_at ? `<span class="badge low">Opened ${esc(fmtTime(l.claimed_at))}</span>`
     : '<span class="badge ok">Not opened yet</span>';
   const viewLinkLive = (l) => !l.revoked_at && new Date(l.expires_at) > new Date();
-  function viewLinksCard(links) {
+  const minutesLeft = (l) => Math.max(1, Math.ceil((new Date(l.expires_at) - Date.now()) / 60000));
+  function viewLinksCard(all) {
+    // Only links that still work; revoked and expired ones drop off the list.
+    const links = all.filter(viewLinkLive);
     return `<div class="card" style="margin-top:16px">
       <div class="card-head"><h2>View-only links</h2><button class="btn sm primary" id="new-view-link">${ICON.plus}Create view-only link</button></div>
-      <div class="card-pad" style="padding-bottom:${links.length ? '4px' : '16px'}">
+      <div class="card-pad" style="padding-bottom:4px">
         <p class="setup-note" style="margin:0">Let someone look around the app without an account. They see everything here <b>including ship-to addresses</b>, but not the team list or photos, and they can't change anything.
           Each link works <b>once</b>: the first browser to open it can use it until it expires <b>1 hour</b> after you create it. Anyone else who opens it is turned away.</p>
       </div>
+      <div class="section-title" style="margin:12px 20px 8px">Live links (${links.length})</div>
       ${links.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Created</th><th>For</th><th>Status</th><th>Works until</th><th></th></tr></thead>
-        <tbody>${links.map((l) => `<tr class="${viewLinkLive(l) ? '' : 'muted'}">
+        <tbody>${links.map((l) => `<tr>
           <td><div class="main-line">${esc(fmtDate(l.created_at))}</div><div class="sub-line">${esc(l.created_by_email || '')}</div></td>
           <td class="wrap">${esc(l.note || '—')}</td>
           <td>${viewLinkStatus(l)}</td>
-          <td>${esc(fmtTime(l.expires_at))}</td>
-          <td style="text-align:right">${viewLinkLive(l) ? `<button class="btn sm danger" data-revoke-link="${esc(l.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody>
-      </table></div>` : ''}
+          <td><div class="main-line">${esc(fmtTime(l.expires_at))}</div><div class="sub-line">${minutesLeft(l)} min left</div></td>
+          <td style="text-align:right"><button class="btn sm danger" data-revoke-link="${esc(l.id)}">Revoke now</button></td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="hint" style="margin:0 20px 16px;color:var(--text-3);font-size:13px">No live links. Revoked and expired links stop working and drop off this list.</p>'}
     </div>`;
   }
   function wireViewLinks(view) {
@@ -1884,8 +1886,8 @@
       },
     });
     $$('[data-revoke-link]', view).forEach((b) => (b.onclick = () =>
-      confirmModal('Revoke this link?', 'It stops working straight away, including for anyone looking at it right now.', 'Revoke', 'out-btn',
-        async () => { await store.revokeViewLink(b.dataset.revokeLink); toast('Link revoked'); refresh(); })));
+      confirmModal('Revoke this link now?', 'It stops working straight away, including for anyone looking at it right now, and drops off the list. This can\'t be undone; create a new link if needed.', 'Revoke now', 'out-btn',
+        async () => { await store.revokeViewLink(b.dataset.revokeLink); toast('Link revoked: it no longer works'); refresh(); })));
   }
 
   function openMyAccount() {

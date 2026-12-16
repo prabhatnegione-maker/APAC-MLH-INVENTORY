@@ -257,8 +257,9 @@ Admins can let someone look around without an account: **Team → View-only link
 - **Works once:** the first browser to open it claims it (`claim_view_link`) and gets a browser key kept in that
   tab (`sessionStorage`), so refreshing works but another browser, tab or person gets "already used".
   Closing the tab, or **Close this view**, ends it for good.
-- **1 hour:** every link stops working 1 hour after it was created, opened or not. **Revoke** stops it at once,
-  even mid-look. The sidebar shows the viewer when it ends.
+- **1 hour:** every link stops working 1 hour after it was created, opened or not. The Team page lists only
+  **live** links (created by, note, opened or not, end time and minutes left); **Revoke now** ends one early,
+  at once, even mid-look, and it drops off the list. The sidebar shows the viewer when it ends.
 - **How it's built:** the database keeps only SHA-256 fingerprints of the link and the browser key
   (`view_links`, no direct access for anyone), so the link is shown once and can't be recovered. The viewer's
   browser never signs in: it calls `view_link_snapshot(token, key)` over the public REST endpoint, which checks
