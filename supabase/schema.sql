@@ -66,7 +66,8 @@ create table public.orders (
   event_date           date,        -- the event's current start date in OHQ
   ohq_event_status     text check (ohq_event_status ~ '^[a-z][a-z _-]{0,39}$'),  -- e.g. approved, cancelled
   event_checked_at     timestamptz, -- when OHQ was last asked
-  shipstation_seen_at  timestamptz   -- when ShipStation last listed it as awaiting (every sync)
+  shipstation_seen_at  timestamptz,  -- when ShipStation last listed it as awaiting (every sync)
+  shipstation_closed_at timestamptz   -- when a full pull first stopped listing it (shipped or cancelled there; 018)
 );
 create unique index orders_number_unique on public.orders (lower(order_number));
 
@@ -1260,6 +1261,7 @@ begin
   return jsonb_build_object(
     'expires_at', v_row.expires_at,
     'include_addresses', v_row.include_addresses,
+    'inventory_on_hold', public._inventory_on_hold(),
     'stock', coalesce((select jsonb_agg(to_jsonb(s) order by s.name) from public.stock_levels s), '[]'),
     'movements', coalesce((select jsonb_agg(x.j order by x.created_at desc, x.id desc) from (
         select m.created_at, m.id, to_jsonb(m) || jsonb_build_object('item',
@@ -1282,8 +1284,9 @@ revoke execute on function public.claim_view_link(text), public.view_link_snapsh
 grant execute on function public.claim_view_link(text), public.view_link_snapshot(text, text) to anon, authenticated;
 
 -- ---------------------------------------------------------------- scheduled sync and Slack alert (014)
--- Every order number ShipStation listed in this pull gets shipstation_seen_at = now(). Packing & shipping.
-create function public.mark_shipstation_seen(p_order_numbers jsonb) returns integer
+-- Every order number ShipStation listed in this pull gets shipstation_seen_at = now(); orders seen before
+-- but no longer listed get shipstation_closed_at (018). Packing & shipping.
+create function public.mark_shipstation_seen(p_order_numbers jsonb, p_countries jsonb default null) returns integer
 language plpgsql security definer set search_path = public as $$
 declare v_n integer;
 begin
@@ -1291,13 +1294,23 @@ begin
   if p_order_numbers is null or jsonb_typeof(p_order_numbers) <> 'array' then
     raise exception 'Order numbers must be a list.';
   end if;
-  update public.orders o set shipstation_seen_at = now()
+  if p_countries is not null and jsonb_typeof(p_countries) <> 'array' then
+    raise exception 'Countries must be a list.';
+  end if;
+  update public.orders o set shipstation_seen_at = now(), shipstation_closed_at = null
    where lower(o.order_number) in (select lower(btrim(x)) from jsonb_array_elements_text(p_order_numbers) x);
   get diagnostics v_n = row_count;
+  if jsonb_array_length(p_order_numbers) > 0 then
+    update public.orders o set shipstation_closed_at = now()
+     where o.shipstation_closed_at is null and o.shipstation_seen_at is not null and o.shipstation_seen_at < now()
+       and o.status <> 'cancelled'
+       and (p_countries is null or jsonb_array_length(p_countries) = 0
+            or upper(coalesce(o.country, '')) in (select upper(btrim(c)) from jsonb_array_elements_text(p_countries) c));
+  end if;
   return v_n;
 end $$;
-revoke execute on function public.mark_shipstation_seen(jsonb) from public, anon;
-grant execute on function public.mark_shipstation_seen(jsonb) to authenticated;
+revoke execute on function public.mark_shipstation_seen(jsonb, jsonb) from public, anon;
+grant execute on function public.mark_shipstation_seen(jsonb, jsonb) to authenticated;
 
 create table public.app_settings (
   key        text primary key,
@@ -1344,7 +1357,7 @@ grant execute on function public._is_service() to authenticated;
 grant select on public.orders, public.order_lines, public.order_line_status, public.order_summary, public.movements,
   public.items, public.products, public.sku_matches, public.app_settings to service_role;
 grant select, insert, update on public.sync_runs to service_role;
-grant execute on function public.import_orders(jsonb), public.set_order_event_dates(jsonb), public.mark_shipstation_seen(jsonb),
+grant execute on function public.import_orders(jsonb), public.set_order_event_dates(jsonb), public.mark_shipstation_seen(jsonb, jsonb),
   public.cron_secret_ok(text) to service_role;
 
 -- ---------------------------------------------------------------- on order / reorders (016)
@@ -1424,3 +1437,66 @@ grant execute on function public._delivered_since(uuid, timestamptz) to authenti
 revoke execute on function public.mark_item_ordered(uuid, text), public.clear_item_ordered(uuid, text) from public, anon;
 grant execute on function public.mark_item_ordered(uuid, text), public.clear_item_ordered(uuid, text) to authenticated, service_role;
 grant select on public.reorders, public.items_on_order, public.stock_levels to service_role;
+
+-- ---------------------------------------------------------------- stock calculations on hold (018)
+-- See migrations/018_inventory_hold.sql. app_settings.inventory_on_hold (true/false, admins switch it in
+-- Settings): while true, orders follow ShipStation (an order it no longer lists counts as shipped there),
+-- the app shows a notice on every page, and the weekly low-stock Slack post is skipped.
+insert into public.app_settings (key, value) values ('inventory_on_hold', 'false');
+-- Stock calculations on hold (018): until the physical count is in, the app's stock numbers aren't
+-- trusted, so orders follow ShipStation: an order ShipStation no longer lists as awaiting counts as
+-- shipped there. An admin turns this off once the physical stock has been entered.
+create function public._inventory_on_hold() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select value = 'true'::jsonb from public.app_settings where key = 'inventory_on_hold'), false)
+$$;
+revoke execute on function public._inventory_on_hold() from public, anon;
+grant execute on function public._inventory_on_hold() to authenticated, service_role;
+
+create function public.set_inventory_on_hold(p_on boolean) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._require_perm('manage_users', 'Only an admin can put stock calculations on hold or turn them back on.');
+  insert into public.app_settings (key, value, updated_at) values ('inventory_on_hold', to_jsonb(coalesce(p_on, false)), now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+  return coalesce(p_on, false);
+end $$;
+revoke execute on function public.set_inventory_on_hold(boolean) from public, anon;
+grant execute on function public.set_inventory_on_hold(boolean) to authenticated;
+
+
+-- order_summary again, now with the 'shipped_in_shipstation' progress (it needs _inventory_on_hold above).
+drop view public.order_summary;
+create view public.order_summary with (security_invoker = true) as
+select
+  o.*,
+  coalesce(l.line_count, 0)::int      as line_count,
+  coalesce(l.requested, 0)::int       as requested,
+  coalesce(l.unmatched, 0)::int       as unmatched_lines,
+  coalesce(sh.packed, 0)::int         as shipped,
+  sh.last_packed_at                   as last_shipped_at,
+  case
+    when o.status = 'cancelled'                    then 'cancelled'
+    -- 018: while stock calculations are on hold, an order ShipStation no longer lists counts as shipped there
+    when o.shipstation_closed_at is not null and not coalesce(l.all_done, false)
+         and public._inventory_on_hold()           then 'shipped_in_shipstation'
+    when coalesce(sh.packed, 0) = 0                then 'open'
+    when coalesce(l.all_done, false)               then 'packed'
+    else 'partly_packed'
+  end                                 as progress,
+  (o.event_date is not null and o.original_event_date is not null
+    and o.event_date <> o.original_event_date) as event_date_changed,
+  coalesce(o.ohq_event_status in ('cancelled', 'canceled'), false) as event_cancelled
+from public.orders o
+left join lateral (
+  select count(*) as line_count, sum(s.quantity) as requested,
+         count(*) filter (where s.item_id is null and s.product_id is null) as unmatched,
+         bool_and(s.shipped >= s.quantity) as all_done
+  from public.order_line_status s where s.order_id = o.id
+) l on true
+left join lateral (
+  select -sum(mv.qty_change) as packed, max(mv.created_at) as last_packed_at
+  from public.movements mv where mv.order_id = o.id
+) sh on true;
+revoke all on public.order_summary from anon, authenticated;
+grant select on public.order_summary to authenticated, service_role;

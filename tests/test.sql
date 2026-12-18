@@ -481,3 +481,31 @@ set role anon;
 select mark_item_ordered(:'stk', 'x');                                                        -- expect error: anon
 select count(*) from items_on_order;                                                          -- expect error: anon
 reset role;
+
+-- ---------- 018: stock calculations on hold ----------
+\echo '--- stock calculations on hold'
+-- T1 was listed by one pull, then a later pull listed only T2: T1 counts as gone from ShipStation
+select order_number, shipstation_closed_at is not null as closed, progress from order_summary
+ where order_number in ('CM-EP-T1', 'CM-EP-T2') order by 1;                                    -- T1 t open, T2 f open (hold is off)
+set role authenticated;
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+set request.jwt.claims = '{"email":"packer@example.com"}';
+select set_inventory_on_hold(true);                                                             -- expect error: admin only
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"email":"admin@example.com"}';
+select set_inventory_on_hold(true) as on_hold;                                                  -- t
+select progress from order_summary where order_number = 'CM-EP-T1';                             -- shipped_in_shipstation
+select mark_shipstation_seen('[]') as empty_pull;                                               -- 0, and closes nothing
+select shipstation_closed_at is null as t2_still_open from order_summary where order_number = 'CM-EP-T2';  -- t
+select mark_shipstation_seen('["CM-EP-T1"]', '["in"]') as back;                                 -- 1: T1 is back; T2 has no country, stays
+select order_number, shipstation_closed_at is not null as closed, progress from order_summary
+ where order_number in ('CM-EP-T1', 'CM-EP-T2') order by 1;                                    -- T1 f open, T2 f open
+select mark_shipstation_seen('["CM-EP-T1"]', '"IN"');                                           -- expect error: countries must be a list
+select mark_shipstation_seen('["CM-EP-T1"]') as all_countries;                                  -- 1: T2 (any country) now gone
+select progress from order_summary where order_number = 'CM-EP-T2';                             -- shipped_in_shipstation
+select set_inventory_on_hold(false) as on_hold;                                                 -- f
+select progress from order_summary where order_number = 'CM-EP-T2';                             -- open (stock counts again)
+reset role;
+set role anon;
+select set_inventory_on_hold(true);                                                             -- expect error: anon
+reset role;

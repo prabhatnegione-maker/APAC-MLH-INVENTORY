@@ -242,6 +242,23 @@ Deno and the Node tests both run it).
 - **Slack setup:** a Slack app with an *Incoming Webhook* for the channel; its URL goes in the Supabase secret
   `SLACK_WEBHOOK_URL` (only `https://hooks.slack.com/services/…` is accepted). Until then runs record
   `slack: not_configured` in `sync_runs.summary`. `APP_URL` (optional) changes the link in the message.
+### Stock calculations on hold (physical count awaited)
+
+Until the physical stock has been entered, the app's stock numbers aren't real, so the team works from
+ShipStation. An admin switches this in **Settings → Stock calculations** (`app_settings.inventory_on_hold`,
+`set_inventory_on_hold`, migration `018_inventory_hold`). It's **on hold** in the live system since 18 Dec 2026.
+- **Everyone sees a notice** under every page title: physical stock count awaited, stock calculations on hold.
+- **Orders follow ShipStation.** Each full pull (every 6 hours, or **Sync from ShipStation** on the Orders page)
+  lists the orders still awaiting there. An order the app saw there before that is no longer listed gets
+  `orders.shipstation_closed_at` (shipped or cancelled in ShipStation; cleared if it comes back). While on hold,
+  `order_summary.progress` is **`shipped_in_shipstation`** for those orders (unless fully packed in the app): they
+  leave **To pack**, **Ship now**, the Dashboard and the daily Slack "orders to ship" message, and show under
+  **Packed or shipped** with a *Shipped in ShipStation* badge. An empty pull closes nothing.
+- **The weekly low-stock Slack post is skipped**: the scheduler job `_run_low_stock_report` (`supabase/cron.sql`) checks the switch and records a `sync_runs` row with `summary.slack = skipped_inventory_on_hold` instead of calling the function.
+- **Turning it on** (after the physical count, entered with *Correct stock after a physical count* on each item):
+  stock counts again, and orders shipped in ShipStation but not packed in the app show as **To pack** again, with
+  the Slack warning "No longer awaiting in ShipStation… but not packed in the app".
+
 ### Weekly low-stock message and "On order"
 
 - **Mondays 10:05 IST** the same bot posts the items that are **low or out of stock and not on order**
@@ -369,6 +386,7 @@ short-lived signed links.
 | `016_reorders` | "On order": `reorders`, `items_on_order`, `mark_item_ordered`, `clear_item_ordered` (Inward, or Slack through `slack-actions`) |
 | `015_service_role_grants` | What the scheduled sync (service role) may read, write and call |
 | `013_view_links` | Disposable view-only links: `view_links`, `create_view_link`, `list_view_links`, `revoke_view_link`, `claim_view_link`, `view_link_snapshot` |
+| `018_inventory_hold` | Stock calculations on hold: `app_settings.inventory_on_hold`, `set_inventory_on_hold`, `_inventory_on_hold`, `orders.shipstation_closed_at`, `mark_shipstation_seen(order_numbers, countries)` closes orders ShipStation no longer lists, `order_summary.progress` `shipped_in_shipstation` |
 | `017_shared_view_links` | View-only links are shared (many viewers), last 1 to 72 hours (5 by default), ship-to details optional (off by default), `open_count` |
 
 All up to `011` are applied to the live project. **Fresh install:** run `schema.sql` only (it already contains
@@ -383,7 +401,7 @@ Always test on a local copy before touching the live database.
 - Database rules on a throwaway local Postgres (16):
   ```sh
   psql -f tests/supabase_stub.sql -f supabase/schema.sql   # fresh database
-  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 100, every one intended
+  psql -f tests/test.sql 2>&1 | grep -c ERROR               # expect 103, every one intended
   ```
   `supabase_stub.sql` fakes Supabase's `auth` and `storage` schemas. Each line in `test.sql` marked
   `-- expect error` must fail with a clear message; anything else must succeed.

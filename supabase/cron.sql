@@ -29,14 +29,22 @@ select cron.schedule('apac-shipstation-sync-6h', '15 0,6,12,18 * * *', 'select p
 select cron.schedule('apac-slack-orders-to-ship', '30 4 * * 1-5', 'select public._run_scheduled_sync(true)');
 
 -- Mondays 10:05 IST: the weekly low-stock message with "Mark as ordered" buttons (added 2026-12-16).
+-- While stock calculations are on hold (018: physical count awaited) the weekly post is skipped and
+-- the skip is recorded in sync_runs; nothing is sent to Slack.
 create or replace function public._run_low_stock_report() returns bigint
-language sql security definer set search_path = public as $$
-  select net.http_post(
+language plpgsql security definer set search_path = public as $$
+begin
+  if public._inventory_on_hold() then
+    insert into public.sync_runs (finished_at, ok, summary)
+    values (now(), true, '{"kind": "low_stock", "slack": "skipped_inventory_on_hold"}'::jsonb);
+    return null;
+  end if;
+  return net.http_post(
     url := 'https://jycrhomjigeyyhfwrklx.supabase.co/functions/v1/scheduled-sync',
     headers := jsonb_build_object('Content-Type', 'application/json',
       'x-sync-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'scheduled_sync_secret')),
     body := '{"low_stock": true}'::jsonb,
     timeout_milliseconds := 60000);
-$$;
+end $$;
 revoke execute on function public._run_low_stock_report() from public, anon, authenticated;
 select cron.schedule('apac-slack-low-stock', '35 4 * * 1', 'select public._run_low_stock_report()');

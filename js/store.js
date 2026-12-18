@@ -420,6 +420,7 @@
       const { data } = await this.sb.from('app_settings').select('key, value');
       return Object.fromEntries((data || []).map((r) => [r.key, r.value]));
     }
+    async setInventoryOnHold(on) { return check(await this.sb.rpc('set_inventory_on_hold', { p_on: !!on })); }
     async lastSyncRun() {   // the last ShipStation sync (not the weekly low-stock post)
       const { data } = await this.sb.from('sync_runs').select('started_at, finished_at, ok, error, summary').order('started_at', { ascending: false }).limit(10);
       return (data || []).find((r) => !(r.summary && r.summary.kind)) || null;
@@ -497,12 +498,12 @@
     async listOrderLines(ids) { const s = await this._load(); const set = new Set(ids); return s.lines.filter((l) => set.has(l.order_id)); }
     async listOrderAddresses(ids) { const s = await this._load(); if (!ids) return s.addresses; const set = new Set(ids); return s.addresses.filter((a) => set.has(a.order_id)); }
     async photoUrls() { return {}; } // photos are in a private bucket that needs a sign-in
-    async getSettings() { return {}; }
+    async getSettings() { const s = await this._load(); return { inventory_on_hold: !!s.inventory_on_hold }; }
     async lastSyncRun() { return null; }
     async listTeam() { throw new Error(READ_ONLY); }
   }
   ['createItem', 'updateItem', 'setItemActive', 'recordMovement', 'recordBatch', 'reverseMovement', 'importItems', 'addProduct',
-    'removeProduct', 'importProducts', 'importOrders', 'matchSku', 'setOrderStatus', 'deleteOrder', 'shipstation', 'setItemPhoto',
+    'removeProduct', 'importProducts', 'importOrders', 'matchSku', 'setOrderStatus', 'deleteOrder', 'shipstation', 'setItemPhoto', 'setInventoryOnHold',
     'removeItemPhoto', 'createUser', 'setUserAccess', 'setUserActive', 'resetPassword', 'changeMyPassword',
     'createViewLink', 'listViewLinks', 'revokeViewLink', 'markOrdered', 'clearOrdered'].forEach((m) => {
     ViewStore.prototype[m] = async function () { throw new Error(READ_ONLY); };

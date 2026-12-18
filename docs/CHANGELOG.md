@@ -2,6 +2,13 @@
 
 Newest first. Database changes list the migration that applies them to the live project.
 
+## 2026-12-18
+- **Stock calculations on hold** (migration `018_inventory_hold`, switched on live). The physical stock count
+  isn't in yet, so: everyone sees a notice under each page title; orders follow ShipStation (an order ShipStation
+  no longer lists as awaiting shows as *Shipped in ShipStation* under **Packed or shipped**, and leaves To pack,
+  Ship now, the Dashboard and the daily Slack message); the weekly low-stock Slack post is skipped. Admins turn
+  it back on in **Settings → Stock calculations** once the physical stock is entered.
+
 ## 2026-12-16
 - **Shared view-only links** (migration `017_shared_view_links`). A view-only link now works for any number of
   people at once (for demos and the hackathon submission), for a time the admin picks (1, 5, 12 or 24 hours, or

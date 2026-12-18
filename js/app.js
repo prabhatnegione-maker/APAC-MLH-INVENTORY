@@ -93,11 +93,22 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  // App-wide settings (app_settings), re-read at most once a minute. inventory_on_hold: the physical
+  // count is awaited, so stock numbers aren't real yet and orders follow ShipStation (migration 018).
+  let appSettings = {}, appSettingsAt = 0;
+  async function loadAppSettings(force) {
+    if (!force && Date.now() - appSettingsAt < 60000) return appSettings;
+    try { appSettings = (await store.getSettings()) || {}; appSettingsAt = Date.now(); } catch (e) { /* keep the last ones */ }
+    return appSettings;
+  }
+  const inventoryOnHold = () => appSettings.inventory_on_hold === true || appSettings.inventory_on_hold === 'true';
+  const HOLD_NOTE = `<div class="hold-note" role="status"><b>Physical stock count awaited.</b> Stock calculations are on hold, so the stock numbers here aren't accurate yet. Orders follow ShipStation for now: an order shipped there leaves the To pack list.</div>`;
+
   const pageHead = (title, sub, actions = '') => `
     <div class="page-head">
       <div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>
       <div class="page-actions">${actions}</div>
-    </div>`;
+    </div>${inventoryOnHold() ? HOLD_NOTE : ''}`;
 
   // ------------------------------------------------------------ overlays
   let openLayers = [];
@@ -195,6 +206,8 @@
       view.innerHTML = `<div class="card empty" style="padding:56px 20px"><strong>You don't have access to this page</strong>Ask an admin if you need it.</div>`;
       return;
     }
+    await loadAppSettings();
+    if (isStale()) return;
     try { await ROUTES[path](view, params, isStale); }
     catch (e) { if (!isStale()) view.innerHTML = `<div class="card empty"><strong>Something went wrong</strong>${esc(e.message)}</div>`; }
   }
@@ -1208,7 +1221,7 @@
   }
 
   // ------------------------------------------------------------ Orders (from ShipStation)
-  const PROGRESS_BADGE = { open: 'low', partly_packed: 'low', packed: 'ok', cancelled: 'plain' };
+  const PROGRESS_BADGE = { open: 'low', partly_packed: 'low', packed: 'ok', cancelled: 'plain', shipped_in_shipstation: 'ok' };
   const progressBadge = (o) => `<span class="badge ${PROGRESS_BADGE[o.progress] || 'plain'}">${esc(L.ORDER_PROGRESS[o.progress] || o.progress)}</span>`;
   // Ship-to block for writing package labels, with a copy button.
   const shipToBlock = (addr, order) => {
@@ -1269,7 +1282,7 @@
       <div class="card">
         <div class="toolbar">
           <div class="search">${ICON.search}<input class="input" id="q" placeholder="Search order, event, name or city…"></div>
-          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button>${shipNow ? `<button data-v="shipnow">Ship now (${fmtN(shipNow)})</button>` : ''}${moved ? `<button data-v="moved">Event moved or cancelled (${fmtN(moved)})</button>` : ''}</div>
+          <div class="seg" id="show"><button data-v="topack">To pack (${fmtN(toPack)})</button><button data-v="packed">Packed or shipped</button><button data-v="cancelled">Cancelled</button><button data-v="all">All</button>${shipNow ? `<button data-v="shipnow">Ship now (${fmtN(shipNow)})</button>` : ''}${moved ? `<button data-v="moved">Event moved or cancelled (${fmtN(moved)})</button>` : ''}</div>
           <span class="spacer"></span><span id="count" style="color:var(--text-3);font-size:13px"></span>
         </div>
         ${canSelect ? `<div class="bulk-bar" id="bulk" hidden>
@@ -1307,7 +1320,7 @@
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       shown = orders.filter((o) => {
         if (f.show === 'topack' && !isOpen(o)) return false;
-        if (f.show === 'packed' && o.progress !== 'packed') return false;
+        if (f.show === 'packed' && o.progress !== 'packed' && o.progress !== 'shipped_in_shipstation') return false;
         if (f.show === 'cancelled' && o.progress !== 'cancelled') return false;
         if (f.show === 'moved' && !(isOpen(o) && eventAttention(o))) return false;
         if (f.show === 'shipnow' && !L.needsShipping(o, todayLocal(), shipLeadDays)) return false;
@@ -1643,7 +1656,29 @@
             </div>
             <p class="hint" style="margin:14px 0 0;color:var(--text-3);font-size:12.5px">Saved on this device only, so each person (and each phone or computer) can choose their own.</p>
           </div>
-        </div>`;
+        </div>${can('manage_users') && store.mode === 'live' ? `
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Stock calculations</h2><span class="badge ${inventoryOnHold() ? 'low' : 'ok'}">${inventoryOnHold() ? 'On hold' : 'On'}</span></div>
+          <div class="card-pad">
+            <p style="margin:0 0 12px;color:var(--text-2)">${inventoryOnHold()
+              ? 'On hold while the physical stock count is awaited. Everyone sees a notice, orders follow ShipStation (an order shipped there leaves To pack and the Slack message), and the weekly low-stock Slack post is skipped.'
+              : 'On: stock numbers are calculated from the entries in this app, and an order leaves To pack once it is packed here.'}</p>
+            <button type="button" class="btn ${inventoryOnHold() ? 'primary' : ''}" id="hold-toggle">${inventoryOnHold() ? 'Turn stock calculations on' : 'Put stock calculations on hold'}</button>
+            ${inventoryOnHold() ? '<p class="hint" style="margin:10px 0 0;color:var(--text-3);font-size:12.5px">Turn them on once the physical stock has been entered (Correct stock after a physical count, on each item). Orders shipped in ShipStation but not packed here will then show as To pack again.</p>' : ''}
+          </div>
+        </div>` : ''}`;
+      const ht = $('#hold-toggle', view);
+      if (ht) ht.onclick = () => {
+        const next = !inventoryOnHold();
+        confirmModal(next ? 'Put stock calculations on hold?' : 'Turn stock calculations on?',
+          next ? 'Everyone will see a notice that the physical stock count is awaited, orders will follow ShipStation, and the weekly low-stock Slack post will be skipped.'
+               : 'Do this once the physical stock has been entered. Stock numbers will count again, and orders shipped in ShipStation but not packed here will show as To pack again.',
+          next ? 'Put on hold' : 'Turn on', 'primary', async () => {
+            await store.setInventoryOnHold(next); await loadAppSettings(true);
+            toast(next ? 'Stock calculations are on hold.' : 'Stock calculations are on.');
+            draw();
+          });
+      };
       $$('[data-theme-opt]', view).forEach((b) => b.onclick = () => {
         try { localStorage.setItem(THEME_KEY, b.dataset.themeOpt); } catch (e) {}
         applyTheme(b.dataset.themeOpt);

@@ -137,6 +137,7 @@ handle live data.
   - I23 Nothing runs unless the header matches the Vault secret `scheduled_sync_secret` (32+ characters). Enforced: `scheduled-sync/handler.ts` `handleScheduled`, `cron_secret_ok` (not callable by anon or signed-in users).
   - I24 The service role passes `_require_perm`; only Supabase's servers hold its key, and it could already change every table. Enforced: `_is_service` (JWT `role` claim, verified by Supabase).
   - I25 Slack gets order numbers, event names, dates and counts only (escaped for Slack), and only to a `https://hooks.slack.com/services/` URL from a Supabase secret. Enforced: `alerts.ts` `slackMessage`, `handleScheduled` `SLACK_HOOK`.
+  - I25a Only an admin can put stock calculations on hold or turn them back on; an empty ShipStation pull never marks orders as gone. Enforced: `set_inventory_on_hold` (`_require_perm('manage_users')`), `mark_shipstation_seen` (closes only when the list is non-empty).
 - sinks: `import_orders`, `mark_shipstation_seen`, `set_order_event_dates`, `sync_runs`, Slack webhook
 
 ### S9 Slack buttons (slack-actions)

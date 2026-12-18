@@ -706,7 +706,7 @@
     });
   }
 
-  const ORDER_PROGRESS = { open: 'To pack', partly_packed: 'Partly packed', packed: 'Packed', cancelled: 'Cancelled' };
+  const ORDER_PROGRESS = { open: 'To pack', partly_packed: 'Partly packed', packed: 'Packed', cancelled: 'Cancelled', shipped_in_shipstation: 'Shipped in ShipStation' };
 
   // ---- reading a ShipStation export (any CSV with one row per order line) ----
   const ORDER_FIELDS = [
